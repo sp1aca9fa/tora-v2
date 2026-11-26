@@ -1,7 +1,7 @@
 import { type SourceRegistry, localDate } from '@tora/core';
 import { type Db, blockedOn, createDb, schema } from '@tora/db';
 import { migrateDb } from '@tora/db/migrate';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,11 +9,15 @@ import { describe, expect, it } from 'vitest';
 import {
   addRefused,
   leftAlone,
+  PICTURE_STAMP,
   offEverywhere,
+  pictureHostWaits,
   recordRefusedRead,
+  refusedPictureHosts,
   refusedResult,
   refusedSites,
   runFailed,
+  stampPictureHost,
 } from './collect-plan';
 
 const registry = (r: Partial<SourceRegistry>): SourceRegistry => ({
@@ -199,6 +203,78 @@ describe('refusals read and recorded by the collect', () => {
       await recordRefusedRead(db, 'shopb', 'rates');
       const runs = await db.select().from(schema.collectorRuns);
       expect(runs.find((r) => r.source === 'shopb')?.refusedAt).toBeTruthy();
+    } finally {
+      await done();
+    }
+  });
+});
+
+describe('picture hosts refused with no site named (Refusals, Pictures)', () => {
+  const tz = 'Asia/Tokyo';
+  const setup = async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tora-pics-'));
+    return { state: join(dir, 'state'), done: () => rm(dir, { recursive: true, force: true }) };
+  };
+
+  it('leaves a host alone for the rest of the day the refusal came, app time', () => {
+    const at = new Date('2026-11-01T23:58:00+09:00');
+    expect(pictureHostWaits(at, new Date('2026-11-01T23:59:00+09:00'), tz)).toBe(true);
+    expect(pictureHostWaits(at, new Date('2026-11-02T00:05:00+09:00'), tz)).toBe(false);
+  });
+
+  it('keeps a refused host for its day, and --refresh tries it again', async () => {
+    const { state, done } = await setup();
+    try {
+      // No stamp yet (no state folder): nothing is left alone.
+      const now = new Date('2026-11-01T12:00:00+09:00');
+      const run = { timeZone: tz, now, stateDir: state };
+      expect(refusedPictureHosts(run)).toEqual({ hosts: new Set(), all: false });
+      stampPictureHost('IMG.Platform.example:8443', new Date('2026-11-01T01:30:00+09:00'), run);
+      stampPictureHost('unknown.example', new Date('2026-11-01T11:00:00+09:00'), run);
+      expect(refusedPictureHosts(run)).toEqual({
+        hosts: new Set(['img.platform.example:8443', 'unknown.example']),
+        all: false,
+      });
+      expect(refusedPictureHosts({ ...run, refresh: true }).hosts.size).toBe(0);
+      // The next day: neither counts; a refusal that day drops the old lines.
+      const next = { ...run, now: new Date('2026-11-02T00:10:00+09:00') };
+      expect(refusedPictureHosts(next).hosts.size).toBe(0);
+      stampPictureHost('unknown.example', new Date('2026-11-02T00:05:00+09:00'), run);
+      expect(readFileSync(join(state, PICTURE_STAMP), 'utf8')).toBe(
+        '2026-11-01T15:05:00.000Z unknown.example\n',
+      );
+      expect(refusedPictureHosts(next).hosts).toEqual(new Set(['unknown.example']));
+    } finally {
+      await done();
+    }
+  });
+
+  it('leaves every picture waiting while an unreadable stamp is from today', async () => {
+    const { state, done } = await setup();
+    try {
+      mkdirSync(state);
+      const file = join(state, PICTURE_STAMP);
+      writeFileSync(file, '2026-11-01T01:00:00.000Z a.example\nnot a stamp\n');
+      const now = new Date();
+      const log: string[] = [];
+      expect(
+        refusedPictureHosts({ timeZone: tz, now, stateDir: state }, (m) => log.push(m)),
+      ).toEqual({ hosts: new Set(), all: true });
+      expect(log.join('\n')).toContain('every picture waits today');
+      // Written on an earlier day: not counted, logged.
+      const old = new Date(now.getTime() - 48 * 3_600_000);
+      utimesSync(file, old, old);
+      const later: string[] = [];
+      expect(
+        refusedPictureHosts({ timeZone: tz, now, stateDir: state }, (m) => later.push(m)).all,
+      ).toBe(false);
+      expect(later.join('\n')).toContain('not from today, not counted');
+      // A refusal replaces the unreadable lines.
+      stampPictureHost('b.example', now, { timeZone: tz, stateDir: state });
+      expect(refusedPictureHosts({ timeZone: tz, now, stateDir: state })).toEqual({
+        hosts: new Set(['b.example']),
+        all: false,
+      });
     } finally {
       await done();
     }

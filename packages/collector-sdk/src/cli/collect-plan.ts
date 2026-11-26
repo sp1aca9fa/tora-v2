@@ -10,7 +10,10 @@ import {
   typesOf,
 } from '@tora/core';
 import { type Db, blockedOn, finishRun, markRunRefused, startRun } from '@tora/db';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { errorText } from '../http';
+import { stateDir } from '../lock';
 import { replayMarketStamps } from '../market-jobs';
 
 /**
@@ -147,4 +150,105 @@ export async function recordRefusedRead(
     error: `${reading}: the site refused (see the collect log)`,
   });
   return refusedResult(source, step);
+}
+
+/**
+ * How long a refused picture host is left alone ("Refusals", "Pictures"): the rest of the app's
+ * day the refusal came, as a refused site. The one place this length is kept.
+ */
+export const pictureHostWaits = (at: Date, now: Date, timeZone: string) =>
+  localDate(at, timeZone) === localDate(now, timeZone);
+
+/**
+ * Picture hosts refused with no site named (a host several sites' listings share, or one no
+ * listing uses), kept in the state folder as `<refusal time> <host>` lines: no database row, since
+ * no site's blocked run can stand for them.
+ */
+export const PICTURE_STAMP = 'pictures-refused';
+
+function readPictureStamp(dir: string) {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, PICTURE_STAMP), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { lines: [], broken: 0 };
+    throw error;
+  }
+  const lines: { at: Date; host: string }[] = [];
+  let broken = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const [when = '', host = '', extra] = line.trim().split(/\s+/);
+    const at = new Date(when);
+    if (!host || extra !== undefined || Number.isNaN(at.getTime())) broken++;
+    else lines.push({ at, host: host.toLowerCase() });
+  }
+  return { lines, broken };
+}
+
+/**
+ * The picture hosts refused today (`pictureHostWaits`), whose pictures wait. `--refresh` tries
+ * them again (nothing is read); naming a source does not, since a shared host's refusal is no one
+ * site's. A stamp that cannot be read (a line, or the file) is logged and leaves every picture
+ * waiting while the file was written today (its own time stands for the refusal's): `all`.
+ */
+export function refusedPictureHosts(
+  run: { refresh?: boolean; timeZone: string; now?: Date; stateDir?: string },
+  log: (line: string) => void = () => {},
+): { hosts: Set<string>; all: boolean } {
+  if (run.refresh) return { hosts: new Set(), all: false };
+  const dir = run.stateDir ?? stateDir();
+  const now = run.now ?? new Date();
+  const unreadable = () => {
+    let written: Date | null = null;
+    try {
+      written = statSync(join(dir, PICTURE_STAMP)).mtime;
+    } catch {
+      // Gone since: nothing to count.
+    }
+    if (written && pictureHostWaits(written, now, run.timeZone)) {
+      log(`pictures: ${PICTURE_STAMP} not readable, every picture waits today`);
+      return true;
+    }
+    log(`pictures: ${PICTURE_STAMP} not readable and not from today, not counted`);
+    return false;
+  };
+  let read: ReturnType<typeof readPictureStamp>;
+  try {
+    read = readPictureStamp(dir);
+  } catch (error) {
+    log(`pictures: ${PICTURE_STAMP} not read (${errorText(error)})`);
+    return { hosts: new Set(), all: unreadable() };
+  }
+  const hosts = new Set(
+    read.lines.filter((l) => pictureHostWaits(l.at, now, run.timeZone)).map((l) => l.host),
+  );
+  return { hosts, all: read.broken > 0 && unreadable() };
+}
+
+/**
+ * Keeps a picture host's refusal (`at`: the refusal's time) for the rest of that day. Lines of
+ * other days, and unreadable ones (counted until now, by the file's time), are dropped; written
+ * whole or not at all (a temporary file renamed).
+ */
+export function stampPictureHost(
+  host: string,
+  at: Date,
+  run: { timeZone: string; stateDir?: string },
+): void {
+  const dir = run.stateDir ?? stateDir();
+  let kept: { at: Date; host: string }[] = [];
+  try {
+    kept = readPictureStamp(dir).lines.filter((l) => pictureHostWaits(l.at, at, run.timeZone));
+  } catch {
+    // Not readable: replaced by this refusal.
+  }
+  kept.push({ at, host: host.toLowerCase() });
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, PICTURE_STAMP);
+  // Its own temporary file per process: two collects writing at once never share one. The later
+  // rename still wins, so a host the other one stamped in between can be lost (asked again).
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, kept.map((l) => `${l.at.toISOString()} ${l.host}\n`).join(''));
+  renameSync(tmp, file);
 }

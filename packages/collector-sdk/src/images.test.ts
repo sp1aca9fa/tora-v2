@@ -53,18 +53,33 @@ it('stores a WebP thumbnail once per image URL', async () => {
   });
   await createProduct(db, uid, { category: 'tcg', kind: 'booster_box', name: 'No image' });
 
-  expect(await downloadProductImages(db, http())).toEqual({ saved: 1, failed: 0, blocked: null });
+  expect(await downloadProductImages(db, http())).toEqual({
+    saved: 1,
+    failed: 0,
+    blocked: null,
+    blockedHost: null,
+  });
   const image = await getProductImage(db, product.id);
   expect(image).toMatchObject({ contentType: 'image/webp', width: 400, height: 267 });
   expect((await sharp(image!.bytes).metadata()).format).toBe('webp');
 
   // Nothing new to fetch; a changed URL is fetched again.
-  expect(await downloadProductImages(db, http())).toEqual({ saved: 0, failed: 0, blocked: null });
+  expect(await downloadProductImages(db, http())).toEqual({
+    saved: 0,
+    failed: 0,
+    blocked: null,
+    blockedHost: null,
+  });
   await db
     .update(schema.products)
     .set({ imageUrl: 'https://cdn.example/b.png' })
     .where(eq(schema.products.id, product.id));
-  expect(await downloadProductImages(db, http())).toEqual({ saved: 1, failed: 0, blocked: null });
+  expect(await downloadProductImages(db, http())).toEqual({
+    saved: 1,
+    failed: 0,
+    blocked: null,
+    blockedHost: null,
+  });
   expect(requested).toEqual(['https://cdn.example/a.png', 'https://cdn.example/b.png']);
 });
 
@@ -99,7 +114,12 @@ it('takes the picture from the linked listing, and follows a relink', async () =
     { source: 'snkrdunk', externalId: '2' },
     'https://cdn.example/right.png',
   );
-  expect(await downloadProductImages(db, http())).toEqual({ saved: 1, failed: 0, blocked: null });
+  expect(await downloadProductImages(db, http())).toEqual({
+    saved: 1,
+    failed: 0,
+    blocked: null,
+    blockedHost: null,
+  });
   expect((await getProductImage(db, product.id))?.sourceUrl).toBe('https://cdn.example/right.png');
 });
 
@@ -188,7 +208,7 @@ it('leaves refused sites out, takes each site lock, and stops at a refusal (K15)
     leave: new Set(['shopa', 'shopb']),
     lock,
   });
-  expect(second).toEqual({ saved: 0, failed: 0, blocked: null });
+  expect(second).toEqual({ saved: 0, failed: 0, blocked: null, blockedHost: null });
   expect(taken).toEqual(['shopc']);
   expect(requested).toEqual([]);
 });
@@ -262,6 +282,7 @@ it("names the site of a product's own picture by its host (K15)", async () => {
     saved: 0,
     failed: 0,
     blocked: null,
+    blockedHost: null,
   });
   expect(requested).toEqual([]);
 
@@ -307,30 +328,118 @@ it('takes every lock of a shared picture host and names no site on its refusal',
     return source === 'shopc' ? null : { release: () => {} };
   };
 
-  // shopc's lock held: its picture and the shared one wait; shopb's is read.
+  // shopc's lock held: every picture on the shared host waits, shopb's listing's too.
   expect(await downloadProductImages(db, http(), { lock })).toEqual({
-    saved: 1,
+    saved: 0,
     failed: 0,
     blocked: null,
+    blockedHost: null,
   });
-  expect(requested).toEqual(['https://img.platform.example/shopb.jpg']);
+  expect(requested).toEqual([]);
   expect(taken.sort()).toEqual(['shopb', 'shopc']);
 
-  // shopc refused today: the shared picture waits too.
-  requested.length = 0;
+  // shopc refused today: every picture on the host waits too.
   expect(await downloadProductImages(db, http(), { leave: new Set(['shopc']) })).toMatchObject({
     saved: 0,
     blocked: null,
   });
   expect(requested).toEqual([]);
 
-  // Both free: the shared picture refuses; the pictures stop, no site is named.
+  // Both free: the shared picture refuses; the pictures stop, no site is named, the host is.
   taken.length = 0;
   const free = async (source: string) => (taken.push(source), { release: () => {} });
   const result = await downloadProductImages(db, http(), { lock: free });
-  expect(result.blocked).toBeNull();
+  expect(result).toEqual({
+    saved: 2,
+    failed: 0,
+    blocked: null,
+    blockedHost: 'img.platform.example',
+  });
   expect(requested.at(-1)).toBe('https://img.platform.example/photo.jpg');
   expect(taken.sort()).toEqual(['shopb', 'shopc']);
+
+  // That host refused today: its picture waits, nothing is sent.
+  requested.length = 0;
+  expect(
+    await downloadProductImages(db, http(), {
+      lock: free,
+      leaveHosts: new Set(['img.platform.example']),
+    }),
+  ).toEqual({ saved: 0, failed: 0, blocked: null, blockedHost: null });
+  expect(requested).toEqual([]);
+});
+
+it("names no site when a listing's picture on a shared host is refused", async () => {
+  const requested: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    requested.push(url);
+    return new Response('', { status: 429 });
+  }) as unknown as typeof fetch;
+  const http = new PoliteHttp({ minDelayMs: 0, maxDelayMs: 0, sleep: async () => {}, fetchImpl });
+  // shopd's listing, linked first, on its own host refused today: left alone; the shared host is read.
+  const d = await createProduct(db, uid, { category: 'tcg', kind: 'booster_box', name: 'shopd' });
+  await linkSource(
+    db,
+    d.id,
+    { source: 'shopd', externalId: 'd' },
+    'https://img.shopd.example/d.jpg',
+  );
+  // Two sites' listings on one host, with its port.
+  for (const source of ['shopb', 'shopc']) {
+    const p = await createProduct(db, uid, { category: 'tcg', kind: 'booster_box', name: source });
+    await linkSource(
+      db,
+      p.id,
+      { source, externalId: source },
+      `https://IMG.platform.example:8443/${source}.jpg`,
+    );
+  }
+  const taken: string[] = [];
+  const result = await downloadProductImages(db, http, {
+    leaveHosts: new Set(['img.shopd.example']),
+    lock: async (source) => (taken.push(source), { release: () => {} }),
+  });
+  expect(result).toEqual({
+    saved: 0,
+    failed: 0,
+    blocked: null,
+    blockedHost: 'img.platform.example:8443',
+  });
+  expect(taken.sort()).toEqual(['shopb', 'shopc']);
+  expect(requested).toHaveLength(1);
+  expect(requested[0]).toContain('IMG.platform.example:8443');
+});
+
+it("names the site when only it uses the refused listing picture's host", async () => {
+  const requested: string[] = [];
+  const fetchImpl = (async (url: string) => {
+    requested.push(url);
+    return new Response('', { status: 403 });
+  }) as unknown as typeof fetch;
+  const http = new PoliteHttp({ minDelayMs: 0, maxDelayMs: 0, sleep: async () => {}, fetchImpl });
+  // shopb's picture comes first, on a host refused today.
+  const other = await createProduct(db, uid, { category: 'tcg', kind: 'booster_box', name: 'two' });
+  await linkSource(
+    db,
+    other.id,
+    { source: 'shopb', externalId: '2' },
+    'https://img.shopb.example/2.jpg',
+  );
+  const p = await createProduct(db, uid, { category: 'tcg', kind: 'booster_box', name: 'one' });
+  await linkSource(
+    db,
+    p.id,
+    { source: 'shopa', externalId: '1' },
+    'https://img.shopa.example/1.jpg',
+  );
+  // The host left alone is skipped (and holds no other site's picture back), even under a limit
+  // of one: it is left out before the limit is taken.
+  const result = await downloadProductImages(db, http, {
+    limit: 1,
+    leaveHosts: new Set(['img.shopb.example']),
+  });
+  expect(result).toEqual({ saved: 0, failed: 0, blocked: 'shopa', blockedHost: null });
+  expect(requested).toEqual(['https://img.shopa.example/1.jpg']);
 });
 
 it('takes no lock and records no site for a picture on a host no listing uses', async () => {
@@ -354,8 +463,8 @@ it('takes no lock and records no site for a picture on a host no listing uses', 
       return { release: () => {} };
     },
   });
-  // The refusal stops the pictures, names no site, and nothing more is sent.
-  expect(result).toEqual({ saved: 0, failed: 0, blocked: null });
+  // The refusal stops the pictures, names no site but the host, and nothing more is sent.
+  expect(result).toEqual({ saved: 0, failed: 0, blocked: null, blockedHost: 'unknown.example' });
   expect(taken).toEqual([]);
   expect(requested).toHaveLength(1);
 });

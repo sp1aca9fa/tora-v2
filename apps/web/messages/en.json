@@ -1604,6 +1604,7 @@
     "status_blocked_opening": "refused Tora while reading box opening cards, left alone until tomorrow",
     "status_blocked_links": "refused Tora while reading purchase links, left alone until tomorrow",
     "status_blocked_pictures": "refused Tora while reading pictures, left alone until tomorrow",
+    "status_blocked_pictures_unkept": "refused Tora while reading pictures; the refusal could not be kept, so it may be asked again today",
     "status_blocked_rates": "refused Tora while reading exchange rates, left alone until tomorrow",
     "status_partial": "partly done",
     "status_locked": "skipped, another collect was running it",

@@ -26,12 +26,15 @@ export async function toThumbnail(input: Buffer) {
 export type SourceLock = (source: string) => Promise<{ release: () => void } | null>;
 
 /**
- * Pictures are a read of the collect ("Refusals"): a site refused today (`leave`) is left out,
- * each site's lock is taken before its first picture (one held by another run waits for the next
- * collect), and a refusal stops the pictures at once (the client sends nothing more) and names
- * the site, which the caller records as a blocked run. A picture on a host several sites share
- * takes every one's lock, and its refusal stops the pictures naming none (which one refused is
- * not known). A picture on a host no listing uses takes no lock and names no site.
+ * Pictures are a read of the collect ("Refusals"): a site refused today (`leave`) and a picture
+ * host refused today (`leaveHosts`) are left out, each site's lock is taken before its first
+ * picture (one held by another run waits for the next collect), and a refusal stops the pictures
+ * at once (the client sends nothing more). A picture's sites are every site whose listings'
+ * pictures are on its host: a host only one site uses names that site on a refusal
+ * (`blocked`, which the caller records as a blocked run); a host several sites share takes every
+ * one's lock, and a host no listing uses takes none; a refusal on either names no site (which one
+ * refused is not known) and names the host (`blockedHost`), which the caller keeps so the host is
+ * left alone for the rest of the day.
  */
 export async function downloadProductImages(
   db: Db,
@@ -43,9 +46,11 @@ export async function downloadProductImages(
     isVariant?: VariantListing;
     /** Sources left alone for the rest of the day (a refusal today). */
     leave?: ReadonlySet<string>;
+    /** Picture hosts left alone for the rest of the day (a refusal today naming no site). */
+    leaveHosts?: ReadonlySet<string>;
     lock?: SourceLock;
   } = {},
-): Promise<{ saved: number; failed: number; blocked: string | null }> {
+): Promise<{ saved: number; failed: number; blocked: string | null; blockedHost: string | null }> {
   const log = options.log ?? (() => {});
   let saved = 0;
   let failed = 0;
@@ -55,6 +60,7 @@ export async function downloadProductImages(
     options.limit ?? 30,
     options.isVariant,
     options.leave,
+    options.leaveHosts,
   );
   try {
     for (const product of wanted) {
@@ -87,8 +93,11 @@ export async function downloadProductImages(
       } catch (error) {
         if (error instanceof BlockedError) {
           log(`image for ${product.id}: refused (${errorText(error)}), pictures stopped`);
-          // One site: it refused. Several on one host: which one is not known, none is named.
-          return { saved, failed, blocked: sources.length === 1 ? sources[0]! : null };
+          // One site on the host: it refused. Several, or none: which one is not known, so no site
+          // is named and the host is kept instead.
+          return sources.length === 1
+            ? { saved, failed, blocked: sources[0]!, blockedHost: null }
+            : { saved, failed, blocked: null, blockedHost: product.host };
         }
         if (error instanceof RequestCapError) throw error;
         failed++;
@@ -98,5 +107,5 @@ export async function downloadProductImages(
   } finally {
     for (const lock of locks.values()) lock?.release();
   }
-  return { saved, failed, blocked: null };
+  return { saved, failed, blocked: null, blockedHost: null };
 }

@@ -65,8 +65,11 @@ import {
   leftAlone,
   offEverywhere,
   recordRefusedRead,
+  refusedPictureHosts,
+  refusedResult,
   refusedSites,
   runFailed,
+  stampPictureHost,
 } from './collect-plan';
 import { Progress } from './progress';
 import { reviewUsers } from './review-run';
@@ -404,16 +407,40 @@ if (withOpening) {
 // Product pictures not stored yet (separate polite client: the collectors' cap is spent).
 progress.next('pictures, lot sizes, chart');
 try {
-  const http = new PoliteHttp({ maxRequests: 40 });
-  const images = await downloadProductImages(db, http, {
-    log: (m) => log(`[images] ${m}`),
-    isVariant: (source, title) =>
-      !!title && !!collectors.find((c) => c.source === source)?.variantListing?.(title),
-    leave,
-    lock: sourceLock,
-  });
-  log(`images: ${images.saved} saved, ${images.failed} failed`);
-  if (images.blocked) await refused(images.blocked, 'pictures', http.refusal?.at);
+  // A picture host refused today with no site named is left alone too (`stampPictureHost`).
+  const hosts = refusedPictureHosts({ refresh: values.refresh, timeZone }, log);
+  if (hosts.all) {
+    log('images: skipped, the refused picture hosts are not known today');
+  } else {
+    const http = new PoliteHttp({ maxRequests: 40 });
+    const images = await downloadProductImages(db, http, {
+      log: (m) => log(`[images] ${m}`),
+      isVariant: (source, title) =>
+        !!title && !!collectors.find((c) => c.source === source)?.variantListing?.(title),
+      leave,
+      leaveHosts: hosts.hosts,
+      lock: sourceLock,
+    });
+    log(`images: ${images.saved} saved, ${images.failed} failed`);
+    if (images.blocked) await refused(images.blocked, 'pictures', http.refusal?.at);
+    if (images.blockedHost) {
+      const host = images.blockedHost;
+      let kept = true;
+      try {
+        stampPictureHost(host, http.refusal?.at ?? new Date(), { timeZone });
+        log(`images: ${host} refused, its pictures left alone until tomorrow`);
+      } catch (error) {
+        kept = false;
+        log(
+          `pictures: ${host} refused but not kept (${errorText(error)}), it may be asked again today`,
+        );
+      }
+      // Admins are told as for a refused site; the host stands for the source (no site is known).
+      // A refusal that could not be kept says so: it may be asked again today.
+      const result = refusedResult(host, 'pictures');
+      results.push(kept ? result : { ...result, status: 'blocked_pictures_unkept' });
+    }
+  }
 } catch (error) {
   log(`images: stopped (${errorText(error)})`);
 }

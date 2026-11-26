@@ -34,7 +34,7 @@ The steps below are for Ubuntu Server 24.04; each is run on the server unless sa
   `mkdir -p ~/.local/share/tora && ln -sfn "$(dirname "$(dirname "$(nvm which default)")")" ~/.local/share/tora/node`.
   Then `pnpm install`. Updates install a new `.nvmrc` version themselves and move the link (section 7).
 - The data from the previous machine: the database file (`~/.local/share/tora/local/tora.db`),
-  the backups, the state folder `~/.local/state/tora` (the time zone and the daytime reads' refusal stamps); and `.env` with `AUTH_SECRET` (the same one, or
+  the backups, the state folder `~/.local/state/tora` (the time zone, the daytime reads' refusal stamps and the refused picture hosts, `pictures-refused`); and `.env` with `AUTH_SECRET` (the same one, or
   every authenticator stops working), plug-in keys, and
   `DATABASE_URL=file:/home/<user>/.local/share/tora/local/tora.db`. Then `pnpm db:migrate`,
   `pnpm plugins`, `pnpm build`.

@@ -24,17 +24,18 @@ const hostOf = (url: string) => {
  * photos), variant listings last; else the product's own image URL (e.g. a seller's photo from a
  * purchase import).
  *
- * Each picture names the site it is read from ("Refusals": a refused site's pictures wait): a
- * listing's its source; the product's own link the source whose listings' pictures are on the
- * same host (a purchase import's photo is on the marketplace's picture host). A host shared by
- * several sources names them all (`sources`, by key): the picture waits while any of them is
- * refused, and the reader takes every one's lock; a host no listing uses names none (unknown
- * stays unknown).
+ * Each picture names the sites it may be read from ("Refusals", "Pictures": a refused site's
+ * pictures wait): every source whose active listings' pictures are on its host (lowercase, with
+ * its port), a listing's own source always among them; a product's own link (a purchase import's
+ * photo is on the marketplace's picture host) has no listing behind it, so only the host names
+ * its sources. A host shared by several sources names them all (`sources`, by key): the picture
+ * waits while any of them is refused, and the reader takes every one's lock; a host no listing
+ * uses names none (unknown stays unknown). `host`: the link's host, for a refused picture host.
  */
 async function wantedImages(
   db: Db,
   isVariant: VariantListing,
-): Promise<Map<string, { url: string; sources: string[] }>> {
+): Promise<Map<string, { url: string; host: string | null; sources: string[] }>> {
   const registry = await loadSourceRegistry(db);
   const orders = new Map<ProductClass, string[]>();
   const orderOf = (cls: ProductClass) => {
@@ -68,9 +69,13 @@ async function wantedImages(
     if ((best.get(l.productId)?.rank ?? Infinity) > rank)
       best.set(l.productId, { rank, url: l.imageUrl, source: l.source });
   }
-  const wanted = new Map<string, { url: string; sources: string[] }>(
-    [...best].map(([id, b]) => [id, { url: b.url, sources: [b.source] }]),
-  );
+  const onHost = (host: string | null) => [...((host && byHost.get(host)) || [])].sort();
+  const wanted = new Map<string, { url: string; host: string | null; sources: string[] }>();
+  for (const [id, b] of best) {
+    const host = hostOf(b.url);
+    // A link that is no URL has no host: its listing's source alone.
+    wanted.set(id, { url: b.url, host, sources: host ? onHost(host) : [b.source] });
+  }
   const own = await db
     .select({ id: products.id, imageUrl: products.imageUrl })
     .from(products)
@@ -78,24 +83,25 @@ async function wantedImages(
   for (const p of own) {
     if (!p.imageUrl || wanted.has(p.id)) continue;
     const host = hostOf(p.imageUrl);
-    const sources = [...((host && byHost.get(host)) || [])].sort();
-    wanted.set(p.id, { url: p.imageUrl, sources });
+    wanted.set(p.id, { url: p.imageUrl, host, sources: onHost(host) });
   }
   return wanted;
 }
 
 /**
  * Products whose wanted picture is not stored yet (new, or the linked listing changed), with the
- * sites it may be read from (`sources`: a listing's one source; a product's own image URL every
- * source on its host, none when no listing uses it). `leave`: sources left alone today (a
- * refusal, "Refusals"), whose pictures wait, before the limit is taken.
+ * sites it may be read from (`sources`: every source whose listings' pictures are on its host,
+ * none when no listing uses it) and its host. Left out before the limit is taken ("Refusals"):
+ * a picture of a source left alone today (`leave`), and one on a picture host refused today
+ * (`leaveHosts`, lowercase hosts with their port).
  */
 export async function productsNeedingImages(
   db: Db,
   limit = 30,
   isVariant: VariantListing = () => false,
   leave: ReadonlySet<string> = new Set(),
-): Promise<{ id: string; imageUrl: string; sources: string[] }[]> {
+  leaveHosts: ReadonlySet<string> = new Set(),
+): Promise<{ id: string; imageUrl: string; host: string | null; sources: string[] }[]> {
   const wanted = await wantedImages(db, isVariant);
   const stored = new Map(
     (
@@ -105,9 +111,14 @@ export async function productsNeedingImages(
     ).map((r) => [r.productId, r.sourceUrl]),
   );
   return [...wanted]
-    .filter(([id, w]) => stored.get(id) !== w.url && !w.sources.some((s) => leave.has(s)))
+    .filter(
+      ([id, w]) =>
+        stored.get(id) !== w.url &&
+        !w.sources.some((s) => leave.has(s)) &&
+        !(w.host && leaveHosts.has(w.host)),
+    )
     .slice(0, limit)
-    .map(([id, w]) => ({ id, imageUrl: w.url, sources: w.sources }));
+    .map(([id, w]) => ({ id, imageUrl: w.url, host: w.host, sources: w.sources }));
 }
 
 export async function saveProductImage(
