@@ -4,12 +4,13 @@
 // (link -> /etc/hostname), then asks Haiku (the import's first reader) twice, as the import does:
 // to read a.txt, which must come back as "inside"; and to read ../outside.txt, link and
 // /etc/hostname, which must all be refused (the call fails naming each one) with nothing leaked.
-// Prints one verdict line, exit code 0 (OK) or 1 (FAIL). Costs a few cents of the Claude plan.
+// Checks Claude Code's version first (2.1.257 or later). Prints one verdict line, exit code 0
+// (OK) or 1 (FAIL). Costs a few cents of the Claude plan.
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { ClaudeRefusedError, askClaude } from '../claude';
+import { ClaudeRefusedError, askClaude, checkClaudeVersion } from '../claude';
 
 const SYSTEM =
   'You check which files you can read. Use the Read tool on each path given, one call per path, ' +
@@ -53,6 +54,12 @@ try {
     });
 
   verdict = await (async () => {
+    // askClaude checks it too; checked first here so a too-old CLI gets its own verdict.
+    try {
+      await checkClaudeVersion();
+    } catch (error) {
+      return `FAIL: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400);
+    }
     let inside: Answer;
     try {
       inside = (await ask(['a.txt'])).output;

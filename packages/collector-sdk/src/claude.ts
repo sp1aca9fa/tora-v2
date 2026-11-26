@@ -16,6 +16,52 @@ const TIMEOUT_MS = 10 * 60_000;
 const CONFINE_ARGS = ['--permission-mode', 'dontAsk', '--restricted'];
 const CONFINE_SETTINGS = { permissions: { blockReadsOutsideWorkingDirectories: true } };
 
+/**
+ * The oldest Claude Code that confines a run: `--restricted` came in 2.1.248 and
+ * `blockReadsOutsideWorkingDirectories` in 2.1.257. From 2.1.248 to 2.1.256 a run would start
+ * with one lock only and say nothing, so every call checks the version first.
+ */
+export const MIN_CLAUDE_VERSION = [2, 1, 257] as const;
+
+/** "2.1.257 (Claude Code)" -> [2, 1, 257]; anything else (empty, "v2", a warning) -> undefined. */
+export function parseClaudeVersion(text: string): [number, number, number] | undefined {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?![\d.])/.exec(text.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : undefined;
+}
+
+function atLeast(v: readonly number[], min: readonly number[]): boolean {
+  for (let i = 0; i < min.length; i++) if (v[i] !== min[i]) return v[i]! > min[i]!;
+  return true;
+}
+
+// One check per process and binary. Only a version that passed is kept: a refusal or a failed
+// start is checked again on the next call, so `claude update` works without a restart.
+const checkedBins = new Map<string, Promise<void>>();
+
+/** Refuses (throws) unless `claude --version` names 2.1.257 or later; an unreadable answer refuses. */
+export function checkClaudeVersion(): Promise<void> {
+  const bin = process.env.TORA_CLAUDE_BIN ?? 'claude';
+  let check = checkedBins.get(bin);
+  if (!check) {
+    const need = MIN_CLAUDE_VERSION.join('.');
+    check = run(['--version'], '').then((out) => {
+      const found = parseClaudeVersion(out);
+      if (!found)
+        throw new Error(
+          `could not read Claude Code's version from \`claude --version\` ` +
+            `(${JSON.stringify(out.trim().slice(0, 100))}); ${need} or later is needed: run \`claude update\``,
+        );
+      if (!atLeast(found, MIN_CLAUDE_VERSION))
+        throw new Error(
+          `Claude Code ${found.join('.')} is too old: ${need} or later is needed; run \`claude update\``,
+        );
+    });
+    checkedBins.set(bin, check);
+    check.catch(() => checkedBins.delete(bin));
+  }
+  return check;
+}
+
 function run(args: string[], input: string, cwd?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.TORA_CLAUDE_BIN ?? 'claude', args, {
@@ -80,7 +126,7 @@ export class ClaudeRefusedError extends Error {
       });
     super(
       (inside
-        ? 'Claude Code refused a read inside the upload folder: check its version (2.1.257 or ' +
+        ? `Claude Code refused a read inside the upload folder: check its version (${MIN_CLAUDE_VERSION.join('.')} or ` +
           'later) and run `pnpm --filter @tora/collector-sdk confine-check`'
         : 'a file asked for a path outside its folder: remove that file and try again') +
         `. Refused: ${describeDenials(denials).slice(0, 300)}`,
@@ -126,7 +172,8 @@ export async function askClaude<T>(options: {
   // working folder (cwd = readDir) and `--add-dir` need no approval in `-p` mode; anything that
   // would need one is denied (`dontAsk`). `--restricted` (Claude Code 2.1.248+) confines the file
   // tools to the working folders, and `blockReadsOutsideWorkingDirectories` (2.1.257+, so 2.1.257
-  // or later is needed) refuses other paths in every mode. Never `--allowedTools Read`: a bare Read allow approves reads of any path.
+  // or later is needed, checked by checkClaudeVersion) refuses other paths in every mode. Never
+  // `--allowedTools Read`: a bare Read allow approves reads of any path.
   // A CLI that rejects a flag exits nonzero and the call fails; it is never retried without them.
   if (options.readDir) {
     args.push(
@@ -141,6 +188,8 @@ export async function askClaude<T>(options: {
   } else {
     args.push('--tools', '', '--permission-mode', 'dontAsk');
   }
+  // Every call, the data review's too: one rule for the CLI, checked before anything is sent.
+  await checkClaudeVersion();
   const out = await run(args, options.prompt, options.readDir);
   const result = JSON.parse(out) as {
     is_error?: boolean;

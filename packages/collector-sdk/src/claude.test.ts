@@ -2,23 +2,31 @@ import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { askClaude } from './claude';
+import { askClaude, parseClaudeVersion } from './claude';
 
 // A fake `claude`: writes the arguments and working folder it was started with, then answers
 // (or fails, when FAKE_CLAUDE_FAIL is set, as a CLI that rejects a flag does; or lists refused
 // reads, when FAKE_CLAUDE_DENY is set, as a confined run that tried a path outside does).
+// `--version` is logged apart (versions.log) and answers FAKE_CLAUDE_VERSION, else 2.1.257.
 let work: string;
 let calls: string;
+let versions: string;
 const oldBin = process.env.TORA_CLAUDE_BIN;
 
 beforeEach(async () => {
   work = await mkdtemp(join(tmpdir(), 'tora-claude-test-'));
   calls = join(work, 'calls.jsonl');
+  versions = join(work, 'versions.log');
   const bin = join(work, 'fake-claude.mjs');
   await writeFile(
     bin,
     `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
+if (process.argv.includes('--version')) {
+  appendFileSync(${JSON.stringify(versions)}, 'v\\n');
+  process.stdout.write(process.env.FAKE_CLAUDE_VERSION ?? '2.1.257 (Claude Code)\\n');
+  process.exit(0);
+}
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }) + '\\n');
 if (process.env.FAKE_CLAUDE_FAIL) {
   process.stderr.write("error: unknown option '--restricted'");
@@ -34,6 +42,7 @@ process.stdout.write(JSON.stringify({ structured_output: { ok: true }, total_cos
   process.env.TORA_CLAUDE_BIN = bin;
   delete process.env.FAKE_CLAUDE_FAIL;
   delete process.env.FAKE_CLAUDE_DENY;
+  delete process.env.FAKE_CLAUDE_VERSION;
 });
 
 afterEach(async () => {
@@ -152,4 +161,62 @@ it('names the setup, not a file, when a read inside the upload folder was refuse
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+const versionChecks = async () =>
+  (await readFile(versions, 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
+const madeCalls = async () => (await readFile(calls, 'utf8').catch(() => '')).trim();
+
+it('checks the version once per process, before the first call', async () => {
+  await ask();
+  await ask();
+  expect(await versionChecks()).toBe(1);
+  expect(await allCalls()).toHaveLength(2);
+});
+
+it.each([
+  [
+    '2.1.256 (Claude Code)',
+    /^Claude Code 2\.1\.256 is too old: 2\.1\.257 or later .*claude update/,
+  ],
+  ['2.1.248 (Claude Code)', /^Claude Code 2\.1\.248 is too old/],
+  ['1.9.999', /^Claude Code 1\.9\.999 is too old/],
+  ['', /^could not read Claude Code's version .*""\); 2\.1\.257 or later .*claude update/],
+  ['Claude Code', /^could not read Claude Code's version .*"Claude Code"/],
+  ['2.1', /^could not read Claude Code's version/],
+])('refuses %j before anything is sent, with or without readDir', async (version, message) => {
+  process.env.FAKE_CLAUDE_VERSION = version;
+  const dir = await mkdtemp(join(tmpdir(), 'tora-upload-test-'));
+  try {
+    await expect(ask(dir)).rejects.toThrow(message);
+    await expect(ask()).rejects.toThrow(message);
+    expect(await madeCalls()).toBe('');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('a refusal is not kept: after an update the next call checks again and runs', async () => {
+  process.env.FAKE_CLAUDE_VERSION = '2.1.250';
+  await expect(ask()).rejects.toThrow(/too old/);
+  process.env.FAKE_CLAUDE_VERSION = '2.1.258 (Claude Code)';
+  expect((await ask()).output).toEqual({ ok: true });
+  expect(await versionChecks()).toBe(2);
+});
+
+it('fails closed when the version check itself fails', async () => {
+  process.env.TORA_CLAUDE_BIN = join(work, 'missing-claude');
+  await expect(ask()).rejects.toThrow(/could not start claude/);
+});
+
+it('parses only a plain version at the start of the answer', () => {
+  expect(parseClaudeVersion('2.1.257 (Claude Code)\n')).toEqual([2, 1, 257]);
+  expect(parseClaudeVersion('v3.0.0')).toEqual([3, 0, 0]);
+  expect(parseClaudeVersion('2.1.257.1')).toBeUndefined();
+  expect(parseClaudeVersion('warning: x\n2.1.257')).toBeUndefined();
+});
+
+it.each(['2.2.0', '3.0.0', '2.1.257', '2.1.1000'])('accepts %s', async (version) => {
+  process.env.FAKE_CLAUDE_VERSION = version;
+  expect((await ask()).output).toEqual({ ok: true });
 });
