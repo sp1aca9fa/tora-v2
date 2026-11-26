@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { beforeEach, expect, it } from 'vitest';
+import { pictureHostCheck, stampPictureHost } from './cli/collect-plan';
 import { PoliteHttp } from './http';
 import { downloadProductImages } from './images';
 
@@ -363,13 +364,13 @@ it('takes every lock of a shared picture host and names no site on its refusal',
   expect(
     await downloadProductImages(db, http(), {
       lock: free,
-      leaveHosts: new Set(['img.platform.example']),
+      hostRefused: (h) => h === 'img.platform.example',
     }),
   ).toEqual({ saved: 0, failed: 0, blocked: null, blockedHost: null });
   expect(requested).toEqual([]);
 });
 
-it("names no site when a listing's picture on a shared host is refused", async () => {
+it("names the listing's site and the host when its picture on a shared host is refused", async () => {
   const requested: string[] = [];
   const fetchImpl = (async (url: string) => {
     requested.push(url);
@@ -396,13 +397,14 @@ it("names no site when a listing's picture on a shared host is refused", async (
   }
   const taken: string[] = [];
   const result = await downloadProductImages(db, http, {
-    leaveHosts: new Set(['img.shopd.example']),
+    hostRefused: (h) => h === 'img.shopd.example',
     lock: async (source) => (taken.push(source), { release: () => {} }),
   });
+  // shopb's listing refused: shopb is named though shopc shares the host; the host is kept too.
   expect(result).toEqual({
     saved: 0,
     failed: 0,
-    blocked: null,
+    blocked: 'shopb',
     blockedHost: 'img.platform.example:8443',
   });
   expect(taken.sort()).toEqual(['shopb', 'shopc']);
@@ -436,10 +438,50 @@ it("names the site when only it uses the refused listing picture's host", async 
   // of one: it is left out before the limit is taken.
   const result = await downloadProductImages(db, http, {
     limit: 1,
-    leaveHosts: new Set(['img.shopb.example']),
+    hostRefused: (h) => h === 'img.shopb.example',
   });
-  expect(result).toEqual({ saved: 0, failed: 0, blocked: 'shopa', blockedHost: null });
+  expect(result).toEqual({
+    saved: 0,
+    failed: 0,
+    blocked: 'shopa',
+    blockedHost: 'img.shopa.example',
+  });
   expect(requested).toEqual(['https://img.shopa.example/1.jpg']);
+});
+
+it('leaves a host waiting that another collect refused since this one started', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tora-img-state-'));
+  try {
+    const png = await sharp({ create: { width: 50, height: 50, channels: 3, background: '#000' } })
+      .png()
+      .toBuffer();
+    const requested: string[] = [];
+    const run = { timeZone: 'Asia/Tokyo', stateDir: dir };
+    const fetchImpl = (async (url: string) => {
+      requested.push(url);
+      // While this collect reads its first picture, another one is refused by img.shared.example.
+      stampPictureHost('img.shared.example', new Date(), run);
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    }) as unknown as typeof fetch;
+    const http = new PoliteHttp({ minDelayMs: 0, maxDelayMs: 0, sleep: async () => {}, fetchImpl });
+    for (const [name, host] of [
+      ['one', 'img.shopa.example'],
+      ['two', 'img.shared.example'],
+    ] as const) {
+      const p = await createProduct(db, uid, { category: 'tcg', kind: 'booster_box', name });
+      await linkSource(
+        db,
+        p.id,
+        { source: 'shopa', externalId: name },
+        `https://${host}/${name}.jpg`,
+      );
+    }
+    const result = await downloadProductImages(db, http, { hostRefused: pictureHostCheck(run) });
+    expect(result).toEqual({ saved: 1, failed: 0, blocked: null, blockedHost: null });
+    expect(requested).toEqual(['https://img.shopa.example/one.jpg']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it('takes no lock and records no site for a picture on a host no listing uses', async () => {

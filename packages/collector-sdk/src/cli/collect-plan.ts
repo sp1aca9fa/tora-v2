@@ -160,9 +160,9 @@ export const pictureHostWaits = (at: Date, now: Date, timeZone: string) =>
   localDate(at, timeZone) === localDate(now, timeZone);
 
 /**
- * Picture hosts refused with no site named (a host several sites' listings share, or one no
- * listing uses), kept in the state folder as `<refusal time> <host>` lines: no database row, since
- * no site's blocked run can stand for them.
+ * Refused picture hosts, kept in the state folder as `<refusal time, ISO 8601 UTC> <host>` lines:
+ * every picture refusal keeps its host, also when it names a site. No database row: a host is no
+ * site, and no site's blocked run can stand for a refusal that names none.
  */
 export const PICTURE_STAMP = 'pictures-refused';
 
@@ -227,19 +227,41 @@ export function refusedPictureHosts(
 }
 
 /**
+ * Whether a picture host waits, the file read again at each call (`refusedPictureHosts`), so a
+ * host another collect refused since this one started waits too. A line logged once per run.
+ */
+export function pictureHostCheck(
+  run: { refresh?: boolean; timeZone: string; stateDir?: string },
+  log: (line: string) => void = () => {},
+): (host: string) => boolean {
+  const logged = new Set<string>();
+  const once = (line: string) => {
+    if (!logged.has(line)) log(line);
+    logged.add(line);
+  };
+  return (host) => {
+    const read = refusedPictureHosts({ ...run, now: new Date() }, once);
+    return read.all || read.hosts.has(host.toLowerCase());
+  };
+}
+
+/**
  * Keeps a picture host's refusal (`at`: the refusal's time) for the rest of that day. Lines of
- * other days, and unreadable ones (counted until now, by the file's time), are dropped; written
- * whole or not at all (a temporary file renamed).
+ * days before the one it is written (`now`), and unreadable ones (counted until now, by the
+ * file's time), are dropped; written whole or not at all (a temporary file renamed).
  */
 export function stampPictureHost(
   host: string,
   at: Date,
-  run: { timeZone: string; stateDir?: string },
+  run: { timeZone: string; stateDir?: string; now?: Date },
 ): void {
   const dir = run.stateDir ?? stateDir();
   let kept: { at: Date; host: string }[] = [];
+  // Lines of days before today (the day it is written, app time) go; today's and later ones stay,
+  // so a refusal from 23:59:59 written at 00:00:02 keeps a line the new day wrote at 00:00:01.
+  const today = localDate(run.now ?? new Date(), run.timeZone);
   try {
-    kept = readPictureStamp(dir).lines.filter((l) => pictureHostWaits(l.at, at, run.timeZone));
+    kept = readPictureStamp(dir).lines.filter((l) => localDate(l.at, run.timeZone) >= today);
   } catch {
     // Not readable: replaced by this refusal.
   }
@@ -251,4 +273,45 @@ export function stampPictureHost(
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, kept.map((l) => `${l.at.toISOString()} ${l.host}\n`).join(''));
   renameSync(tmp, file);
+}
+
+/**
+ * What the collect does with a refused picture (`downloadProductImages`' result): the host is
+ * kept first (`stamp`, a file: it holds even when the database write after it fails, as a
+ * daytime job's stamp does), then the site named is recorded as refused (`refused`). A refusal
+ * naming no site tells admins with the host in place of the site (`push`), and, when the host
+ * could not be kept, that it may be asked again today. `at` unknown: now.
+ */
+export async function afterPictureRefusal(
+  images: { blocked: string | null; blockedHost: string | null },
+  at: Date | null,
+  run: {
+    stamp: (host: string, at: Date) => void;
+    refused: (source: string, at: Date) => Promise<void>;
+    push: (result: SourceResult) => void;
+    log: (line: string) => void;
+  },
+): Promise<void> {
+  const when = at ?? new Date();
+  let kept = true;
+  if (images.blockedHost) {
+    const host = images.blockedHost;
+    try {
+      run.stamp(host, when);
+      run.log(`images: ${host} refused, its pictures left alone until tomorrow`);
+    } catch (error) {
+      kept = false;
+      // A site named keeps every picture on the host waiting through its blocked run.
+      run.log(
+        images.blocked
+          ? `pictures: ${host} refused but not kept (${errorText(error)})`
+          : `pictures: ${host} refused but not kept (${errorText(error)}), it may be asked again today`,
+      );
+    }
+  }
+  if (images.blocked) await run.refused(images.blocked, when);
+  else if (images.blockedHost) {
+    const result = refusedResult(images.blockedHost, 'pictures');
+    run.push(kept ? result : { ...result, status: 'blocked_pictures_unkept' });
+  }
 }

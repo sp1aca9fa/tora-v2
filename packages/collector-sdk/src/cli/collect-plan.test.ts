@@ -10,6 +10,7 @@ import {
   addRefused,
   leftAlone,
   PICTURE_STAMP,
+  afterPictureRefusal,
   offEverywhere,
   pictureHostWaits,
   recordRefusedRead,
@@ -239,7 +240,7 @@ describe('picture hosts refused with no site named (Refusals, Pictures)', () => 
       // The next day: neither counts; a refusal that day drops the old lines.
       const next = { ...run, now: new Date('2026-11-02T00:10:00+09:00') };
       expect(refusedPictureHosts(next).hosts.size).toBe(0);
-      stampPictureHost('unknown.example', new Date('2026-11-02T00:05:00+09:00'), run);
+      stampPictureHost('unknown.example', new Date('2026-11-02T00:05:00+09:00'), next);
       expect(readFileSync(join(state, PICTURE_STAMP), 'utf8')).toBe(
         '2026-11-01T15:05:00.000Z unknown.example\n',
       );
@@ -247,6 +248,85 @@ describe('picture hosts refused with no site named (Refusals, Pictures)', () => 
     } finally {
       await done();
     }
+  });
+
+  it("keeps a new day's line when a refusal of the day before is written after midnight", async () => {
+    const { state, done } = await setup();
+    try {
+      const now = new Date('2026-11-02T00:00:02+09:00');
+      // Written at 00:00:01 by one collect: a refusal of the new day.
+      stampPictureHost('new.example', new Date('2026-11-02T00:00:01+09:00'), {
+        timeZone: tz,
+        stateDir: state,
+        now: new Date('2026-11-02T00:00:01+09:00'),
+      });
+      // Then another writes its refusal from 23:59:59 the day before: the new day's line stays.
+      stampPictureHost('old.example', new Date('2026-11-01T23:59:59+09:00'), {
+        timeZone: tz,
+        stateDir: state,
+        now,
+      });
+      expect(refusedPictureHosts({ timeZone: tz, now, stateDir: state }).hosts).toEqual(
+        new Set(['new.example']),
+      );
+      expect(readFileSync(join(state, PICTURE_STAMP), 'utf8').split('\n')).toHaveLength(3);
+      // The next write after that day drops both.
+      stampPictureHost('x.example', new Date('2026-11-03T08:00:00+09:00'), {
+        timeZone: tz,
+        stateDir: state,
+        now: new Date('2026-11-03T08:00:00+09:00'),
+      });
+      expect(readFileSync(join(state, PICTURE_STAMP), 'utf8')).toBe(
+        '2026-11-02T23:00:00.000Z x.example\n',
+      );
+    } finally {
+      await done();
+    }
+  });
+
+  it('keeps the host before recording the site, and tells admins only of a refusal naming none', async () => {
+    const calls: string[] = [];
+    const pushed: { source: string; status: string }[] = [];
+    const log: string[] = [];
+    const at = new Date('2026-11-01T10:00:00+09:00');
+    const run = {
+      stamp: (host: string) => void calls.push(`stamp ${host}`),
+      refused: async (source: string) => {
+        calls.push(`refused ${source}`);
+        throw new Error('database down');
+      },
+      push: (r: { source: string; status: string }) => void pushed.push(r),
+      log: (m: string) => void log.push(m),
+    };
+    // The database write fails: the host was kept before it.
+    await expect(
+      afterPictureRefusal({ blocked: 'shopb', blockedHost: 'img.platform.example' }, at, run),
+    ).rejects.toThrow('database down');
+    expect(calls).toEqual(['stamp img.platform.example', 'refused shopb']);
+    expect(pushed).toEqual([]);
+    // No site named, the host not kept: admins are told it may be asked again today.
+    calls.length = 0;
+    await afterPictureRefusal({ blocked: null, blockedHost: 'unknown.example' }, at, {
+      ...run,
+      stamp: () => {
+        throw new Error('read-only');
+      },
+    });
+    expect(calls).toEqual([]);
+    expect(pushed).toEqual([
+      { ...refusedResult('unknown.example', 'pictures'), status: 'blocked_pictures_unkept' },
+    ]);
+    expect(log.at(-1)).toContain('may be asked again today');
+    // A site named, the host not kept: no "asked again" (its blocked run keeps the host waiting).
+    await afterPictureRefusal({ blocked: 'shopa', blockedHost: 'img.shopa.example' }, at, {
+      ...run,
+      refused: async () => {},
+      stamp: () => {
+        throw new Error('read-only');
+      },
+    });
+    expect(log.at(-1)).not.toContain('asked again');
+    expect(pushed).toHaveLength(1);
   });
 
   it('leaves every picture waiting while an unreadable stamp is from today', async () => {

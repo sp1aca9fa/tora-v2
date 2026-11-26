@@ -31,11 +31,15 @@ const hostOf = (url: string) => {
  * its sources. A host shared by several sources names them all (`sources`, by key): the picture
  * waits while any of them is refused, and the reader takes every one's lock; a host no listing
  * uses names none (unknown stays unknown). `host`: the link's host, for a refused picture host.
+ * `listing`: the source of the listing the picture is from (null for the product's own link): a
+ * refusal of it names that site, even on a shared host.
  */
 async function wantedImages(
   db: Db,
   isVariant: VariantListing,
-): Promise<Map<string, { url: string; host: string | null; sources: string[] }>> {
+): Promise<
+  Map<string, { url: string; host: string | null; sources: string[]; listing: string | null }>
+> {
   const registry = await loadSourceRegistry(db);
   const orders = new Map<ProductClass, string[]>();
   const orderOf = (cls: ProductClass) => {
@@ -70,11 +74,19 @@ async function wantedImages(
       best.set(l.productId, { rank, url: l.imageUrl, source: l.source });
   }
   const onHost = (host: string | null) => [...((host && byHost.get(host)) || [])].sort();
-  const wanted = new Map<string, { url: string; host: string | null; sources: string[] }>();
+  const wanted = new Map<
+    string,
+    { url: string; host: string | null; sources: string[]; listing: string | null }
+  >();
   for (const [id, b] of best) {
     const host = hostOf(b.url);
     // A link that is no URL has no host: its listing's source alone.
-    wanted.set(id, { url: b.url, host, sources: host ? onHost(host) : [b.source] });
+    wanted.set(id, {
+      url: b.url,
+      host,
+      sources: host ? onHost(host) : [b.source],
+      listing: b.source,
+    });
   }
   const own = await db
     .select({ id: products.id, imageUrl: products.imageUrl })
@@ -83,7 +95,7 @@ async function wantedImages(
   for (const p of own) {
     if (!p.imageUrl || wanted.has(p.id)) continue;
     const host = hostOf(p.imageUrl);
-    wanted.set(p.id, { url: p.imageUrl, host, sources: onHost(host) });
+    wanted.set(p.id, { url: p.imageUrl, host, sources: onHost(host), listing: null });
   }
   return wanted;
 }
@@ -91,17 +103,20 @@ async function wantedImages(
 /**
  * Products whose wanted picture is not stored yet (new, or the linked listing changed), with the
  * sites it may be read from (`sources`: every source whose listings' pictures are on its host,
- * none when no listing uses it) and its host. Left out before the limit is taken ("Refusals"):
- * a picture of a source left alone today (`leave`), and one on a picture host refused today
- * (`leaveHosts`, lowercase hosts with their port).
+ * none when no listing uses it), its host and its listing's source (`listing`, null for the
+ * product's own link). Left out before the limit is taken ("Refusals"): a picture of a source
+ * left alone today (`leave`), and one on a picture host refused today (`hostRefused`, given the
+ * lowercase host, with its port when the link names one).
  */
 export async function productsNeedingImages(
   db: Db,
   limit = 30,
   isVariant: VariantListing = () => false,
   leave: ReadonlySet<string> = new Set(),
-  leaveHosts: ReadonlySet<string> = new Set(),
-): Promise<{ id: string; imageUrl: string; host: string | null; sources: string[] }[]> {
+  hostRefused: (host: string) => boolean = () => false,
+): Promise<
+  { id: string; imageUrl: string; host: string | null; sources: string[]; listing: string | null }[]
+> {
   const wanted = await wantedImages(db, isVariant);
   const stored = new Map(
     (
@@ -115,10 +130,16 @@ export async function productsNeedingImages(
       ([id, w]) =>
         stored.get(id) !== w.url &&
         !w.sources.some((s) => leave.has(s)) &&
-        !(w.host && leaveHosts.has(w.host)),
+        !(w.host && hostRefused(w.host)),
     )
     .slice(0, limit)
-    .map(([id, w]) => ({ id, imageUrl: w.url, host: w.host, sources: w.sources }));
+    .map(([id, w]) => ({
+      id,
+      imageUrl: w.url,
+      host: w.host,
+      sources: w.sources,
+      listing: w.listing,
+    }));
 }
 
 export async function saveProductImage(

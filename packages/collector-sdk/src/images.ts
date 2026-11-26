@@ -27,14 +27,16 @@ export type SourceLock = (source: string) => Promise<{ release: () => void } | n
 
 /**
  * Pictures are a read of the collect ("Refusals"): a site refused today (`leave`) and a picture
- * host refused today (`leaveHosts`) are left out, each site's lock is taken before its first
- * picture (one held by another run waits for the next collect), and a refusal stops the pictures
- * at once (the client sends nothing more). A picture's sites are every site whose listings'
- * pictures are on its host: a host only one site uses names that site on a refusal
- * (`blocked`, which the caller records as a blocked run); a host several sites share takes every
- * one's lock, and a host no listing uses takes none; a refusal on either names no site (which one
- * refused is not known) and names the host (`blockedHost`), which the caller keeps so the host is
- * left alone for the rest of the day.
+ * host refused today (`hostRefused`, asked again before each picture, so a host another collect
+ * refused meanwhile waits too) are left out, each site's lock is taken before its first picture
+ * (one held by another run waits for the next collect), and a refusal stops the pictures at once
+ * (the client sends nothing more). A picture's sites are every site whose listings' pictures are
+ * on its host: a host several sites share takes every one's lock, and a host no listing uses
+ * takes none. A refusal always names the host (`blockedHost`), which the caller keeps so the host
+ * is left alone for the rest of the day, and names a site when one is known (`blocked`, which the
+ * caller records as a blocked run): a listing's picture its listing's site, a product's own link
+ * the one site whose listings use its host. An own link on a host several sites share, or one no
+ * listing uses, names no site (which one refused is not known).
  */
 export async function downloadProductImages(
   db: Db,
@@ -46,8 +48,8 @@ export async function downloadProductImages(
     isVariant?: VariantListing;
     /** Sources left alone for the rest of the day (a refusal today). */
     leave?: ReadonlySet<string>;
-    /** Picture hosts left alone for the rest of the day (a refusal today naming no site). */
-    leaveHosts?: ReadonlySet<string>;
+    /** Whether a picture host is left alone for the rest of the day (a refusal today). */
+    hostRefused?: (host: string) => boolean;
     lock?: SourceLock;
   } = {},
 ): Promise<{ saved: number; failed: number; blocked: string | null; blockedHost: string | null }> {
@@ -60,12 +62,16 @@ export async function downloadProductImages(
     options.limit ?? 30,
     options.isVariant,
     options.leave,
-    options.leaveHosts,
+    options.hostRefused,
   );
   try {
     for (const product of wanted) {
       if (!/^https:\/\//.test(product.imageUrl)) continue;
       const { sources } = product;
+      if (product.host && options.hostRefused?.(product.host)) {
+        log(`image for ${product.id}: ${product.host} refused today, it waits`);
+        continue;
+      }
       if (options.lock) {
         let held = false;
         for (const source of sources) {
@@ -93,11 +99,10 @@ export async function downloadProductImages(
       } catch (error) {
         if (error instanceof BlockedError) {
           log(`image for ${product.id}: refused (${errorText(error)}), pictures stopped`);
-          // One site on the host: it refused. Several, or none: which one is not known, so no site
-          // is named and the host is kept instead.
-          return sources.length === 1
-            ? { saved, failed, blocked: sources[0]!, blockedHost: null }
-            : { saved, failed, blocked: null, blockedHost: product.host };
+          // A listing's picture: its listing's site refused. An own link: the one site on its
+          // host; several, or none: which one is not known, no site is named. The host always.
+          const site = product.listing ?? (sources.length === 1 ? sources[0]! : null);
+          return { saved, failed, blocked: site, blockedHost: product.host };
         }
         if (error instanceof RequestCapError) throw error;
         failed++;

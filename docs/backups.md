@@ -83,7 +83,7 @@ the machine that makes the backups (the home server, or the PC that collects).
    and in the app's environment: on Vercel its environment variables, then redeploy; on a home server
    the same `.env`, then `sudo systemctl start tora-app && sudo systemctl enable --now tora-update.timer`.
    On a new machine, first copy the old state folder (`~/.local/state/tora`, or `TORA_STATE_DIR`) if
-   it still exists: it keeps the daytime reads' refusals. `AUTH_SECRET` must be the same as before.
+   it still exists: it keeps the daytime reads' refusals and the refused picture hosts (`pictures-refused`). `AUTH_SECRET` must be the same as before.
    Sign in and check the portfolio and your latest purchases.
 6. **The next day (the app's time zone), turn the schedule on again**: on a home server
    `sudo systemctl enable --now tora-collect.timer`; on a PC `./scripts/install-windows-task.sh`

@@ -155,10 +155,7 @@ Nothing is written before you confirm; readings are cached in the folder (`.tora
 The same import runs from the app (**Imports > Upload**, up to 30 files of 4 MB): read on the home
 PC by the next `pnpm collect` or `pnpm import-uploads` (your Claude plan), or right away by the app
 when the app has an `ANTHROPIC_API_KEY` (a few cents per batch).
-On the home PC, both routes need Claude Code 2.1.257 or later (`claude --version`) for the
-confinement. Tora checks `claude --version` first: an older version, or an answer it cannot read,
-stops the import (and the data review) with a message naming the version found and the one needed;
-run `claude update`.
+The import on the home PC (a folder import, and uploads read by `pnpm collect` or `pnpm import-uploads`; not the app's own reading with `ANTHROPIC_API_KEY`) needs Claude Code 2.1.257 or later (`claude --version`) for the confinement. Tora checks `claude --version` before its first call in a process, and again on the next call after a check that did not pass, so `claude update` needs no restart. An older version, or an answer it cannot read, stops the import (and [the data review](#the-data-review)) with a message naming the version found, or quoting the answer it could not read, and the one needed. An upload waiting then is marked failed with that message: upload it again after the update. Run `claude update`.
 
 **A spreadsheet** (no command; **Imports > Spreadsheet**, in the app). A CSV in the layout of
 **Settings > Your data**'s lots download (or its empty template): headers and names (category,
