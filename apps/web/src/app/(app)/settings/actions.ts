@@ -57,6 +57,7 @@ import { OPENING_PACKS_MAX } from '@/lib/app-numbers';
 import { AMOUNTS_COOKIE } from '@/lib/amounts';
 import { authed } from '@/lib/auth/guard';
 import { type FormState, runDomain } from '@/lib/form';
+import en from '../../../../messages/en.json';
 
 export type NoticeLevelsState = { saved?: boolean };
 
@@ -223,6 +224,10 @@ export async function setMarketsAction(primary: string, secondary: string | null
   revalidatePath('/', 'layout');
 }
 
+/** A built-in category's or kind's English name from the app's texts (retired with its key). */
+const englishBuiltInName = (scope: 'category' | 'kind', key: string): string | undefined =>
+  (en[scope] as Record<string, string> | undefined)?.[key];
+
 export interface CategoriesState {
   /** Problems that stop the save (codes). */
   blocked?: string[];
@@ -254,7 +259,7 @@ export async function saveCategoriesAction(
   const full = resolveTaxonomy(taxonomy);
   const check = taxonomyChange(prev, full, await categoryUsage(db));
   if (check.blocked.length) return { blocked: check.blocked };
-  const change = await saveTaxonomy(db, full, confirmed, loaded);
+  const change = await saveTaxonomy(db, full, confirmed, loaded, englishBuiltInName);
   if (change.blocked.length) return { blocked: change.blocked };
   if (change.touched.length && !confirmed) return { touched: change.touched };
   await recordAdminChange(
@@ -272,7 +277,7 @@ export async function saveCategoriesAction(
     revalidatePath('/', 'layout');
   });
   revalidatePath('/', 'layout');
-  return { saved: full };
+  return { saved: change.saved ?? full };
 }
 
 /** The app's primary and secondary language (admins, S16), from the installed ones. */

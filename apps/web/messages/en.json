@@ -1412,6 +1412,7 @@
       "field_key": "Two fields have the same name.",
       "choice_empty": "A choice field needs at least one choice.",
       "region_key": "Two regions have the same name.",
+      "retired_key": "Something new was given the key of something removed earlier. Reload the page and make the change again; nothing was saved.",
       "stale": "The categories were saved elsewhere (another tab or admin) since this page loaded. Reload the page and make the change again; nothing was saved."
     },
     "regions": "Regions",

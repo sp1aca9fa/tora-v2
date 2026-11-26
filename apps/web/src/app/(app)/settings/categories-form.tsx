@@ -7,6 +7,7 @@ import {
   type FieldDef,
   type FieldType,
   type Names,
+  type RetiredKey,
   STANDARD_FIELDS,
   type Taxonomy,
   pickName,
@@ -49,11 +50,14 @@ export function CategoriesForm({
   taxonomy,
   usage,
   languages,
+  englishNames,
 }: {
   taxonomy: Taxonomy;
   usage: CategoryUsage;
   /** The app's languages: names are typed in each. */
   languages: string[];
+  /** The built-in categories' and kinds' English names, as the server matches them. */
+  englishNames: { category: Record<string, string>; kind: Record<string, string> };
 }) {
   const t = useTranslations('categories');
   const tAll = useTranslations();
@@ -87,7 +91,9 @@ export function CategoriesForm({
   const save = (confirmed: boolean) =>
     startTransition(async () => {
       const result = await saveCategoriesAction(
-        withNamedKeys(draft, taxonomy),
+        // Built-ins removed in this edit: matched by their English name, as the server does,
+        // whatever the page's language.
+        withNamedKeys(draft, taxonomy, (scope, key) => englishNames[scope][key]),
         confirmed,
         taxonomyVersion(taxonomy),
       );
@@ -283,6 +289,7 @@ export function CategoriesForm({
                             key: newKindKey(
                               taxonomy.categories.find((y) => y.key === c.key),
                               x,
+                              taxonomy.retired,
                             ),
                             names: {},
                             conditions: 'item_condition',
@@ -299,6 +306,7 @@ export function CategoriesForm({
                 <FieldsEditor
                   category={c}
                   saved={taxonomy.categories.find((y) => y.key === c.key)}
+                  retired={taxonomy.retired}
                   usage={usage}
                   namesInput={namesInput}
                   onChange={(fields) => setCategory(c.key, (x) => ({ ...x, fields }))}
@@ -307,6 +315,7 @@ export function CategoriesForm({
                 <RegionsEditor
                   category={c}
                   saved={taxonomy.categories.find((y) => y.key === c.key)}
+                  retired={taxonomy.retired}
                   usage={usage}
                   namesInput={namesInput}
                   onChange={(regions, regionNames) =>
@@ -551,6 +560,7 @@ export function CategoriesForm({
 function RegionsEditor({
   category,
   saved,
+  retired,
   usage,
   namesInput,
   onChange,
@@ -558,6 +568,8 @@ function RegionsEditor({
   category: CategoryDef;
   /** The category as last saved (none when new): its keys stay taken. */
   saved: CategoryDef | undefined;
+  /** Keys removed in earlier saves: taken too. */
+  retired: RetiredKey[] | undefined;
   usage: CategoryUsage;
   namesInput: (names: Names | undefined, onChange: (n: Names) => void, label: string) => ReactNode;
   onChange: (regions: string[], regionNames: Record<string, Names> | undefined) => void;
@@ -630,7 +642,7 @@ function RegionsEditor({
         type="button"
         variant="outline"
         size="sm"
-        onClick={() => set([...regions, newRegionKey(saved, category)])}
+        onClick={() => set([...regions, newRegionKey(saved, category, retired)])}
       >
         <Plus className="size-4" />
         {t('addRegion')}
@@ -643,6 +655,7 @@ function RegionsEditor({
 function FieldsEditor({
   category,
   saved,
+  retired,
   usage,
   namesInput,
   onChange,
@@ -650,6 +663,8 @@ function FieldsEditor({
   category: CategoryDef;
   /** The category as last saved (none when new): its keys stay taken. */
   saved: CategoryDef | undefined;
+  /** Keys removed in earlier saves: taken too. */
+  retired: RetiredKey[] | undefined;
   usage: CategoryUsage;
   namesInput: (
     names: Names | undefined,
@@ -804,6 +819,8 @@ function FieldsEditor({
                               key: newChoiceKey(
                                 saved?.fields.find((y) => y.key === x.key),
                                 x,
+                                retired,
+                                category.key,
                               ),
                               names: {},
                             },
@@ -862,7 +879,7 @@ function FieldsEditor({
             onChange([
               ...fields,
               {
-                key: newFieldKey(saved, category),
+                key: newFieldKey(saved, category, retired),
                 names: {},
                 type: 'text',
               },

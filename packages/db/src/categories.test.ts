@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { beforeEach, expect, it } from 'vitest';
-import { categoryUsage, saveTaxonomy, sentTaxonomyRefusals } from './categories';
+import { categoryUsage, saveTaxonomy, sentTaxonomyRefusals, taxonomyChange } from './categories';
 import { type Db, createDb } from './client';
 import { migrateDb } from './migrate';
 import { createHolding } from './mutations';
@@ -258,4 +258,61 @@ it('refuses an own list on a key the app keeps instead of dropping it (G47)', as
       'list_key',
     ]);
   }
+});
+
+it('keeps removed keys retired across saves, refuses them for something new, gives them back by name', async () => {
+  await saveTaxonomy(db, withWatches(), true);
+  const without = withWatches();
+  without.lists = without.lists.map((l) =>
+    l.key === 'watch_condition' ? { ...l, values: l.values.filter((v) => v.key !== 'good') } : l,
+  );
+  const removed = await saveTaxonomy(db, without, true);
+  const retired = [{ scope: 'value:watch_condition', key: 'good', name: 'Good' }];
+  expect(removed.saved?.retired).toEqual(retired);
+  const stored = (await loadSourceRegistry(db)).taxonomy!;
+  expect(stored.retired).toEqual(retired);
+  // What the page hands the browser gives the same version: the stale check still passes.
+  const version = taxonomyVersion(JSON.parse(JSON.stringify(stored)) as Taxonomy);
+  expect(version).toBe(taxonomyVersion(stored));
+
+  // A later save that sends nothing retired keeps the list (the server's, not the form's).
+  const other = { ...without, retired: [] };
+  expect((await saveTaxonomy(db, other, true, version)).blocked).toEqual([]);
+  const after = (await loadSourceRegistry(db)).taxonomy!;
+  expect(after.retired).toEqual(retired);
+
+  // Something new on the retired key is refused, under its old name it is given back.
+  const withValue = (en: string) => {
+    const t = withWatches();
+    t.lists = t.lists.map((l) =>
+      l.key === 'watch_condition'
+        ? {
+            ...l,
+            values: [...l.values.filter((v) => v.key !== 'good'), { key: 'good', names: { en } }],
+          }
+        : l,
+    );
+    return t;
+  };
+  const v = taxonomyVersion(after);
+  const prev = (await loadSourceRegistry(db)).taxonomy!;
+  const usage = await categoryUsage(db);
+  expect(taxonomyChange(prev, withValue('Fair'), usage).blocked).toEqual(['retired_key']);
+  await expect(saveTaxonomy(db, withValue('Fair'), true, v)).rejects.toThrow('invalid_input');
+  expect((await saveTaxonomy(db, withValue('Good'), true, v)).blocked).toEqual([]);
+  const back = (await loadSourceRegistry(db)).taxonomy!;
+  expect(back.lists.find((l) => l.key === 'watch_condition')!.values.map((x) => x.key)).toContain(
+    'good',
+  );
+  // Add-only: the entry stays while the key is live again.
+  expect(back.retired).toEqual(retired);
+});
+
+it('saves without a retired list when nothing was ever removed', async () => {
+  await saveTaxonomy(db, withWatches(), true);
+  const [row] = await db
+    .select({ value: schema.appSettings.value })
+    .from(schema.appSettings)
+    .where(eq(schema.appSettings.key, 'categories'));
+  expect(Object.keys(row!.value as object).sort()).toEqual(['categories', 'lists']);
 });

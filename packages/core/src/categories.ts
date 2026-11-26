@@ -6,6 +6,7 @@ import {
   GAME_KINDS,
   GAME_REGIONS,
   type ProductField,
+  REGIONS,
   TCG_KINDS,
   TCG_REGIONS,
   SEALED_KINDS,
@@ -108,6 +109,23 @@ export interface Taxonomy {
   categories: CategoryDef[];
   /** The admin's own condition lists (ready-made ones are added by `resolveTaxonomy`). */
   lists: ConditionList[];
+  /**
+   * Keys removed in an earlier save, kept forever (`retireKeys`): never given to something new,
+   * except back to an item re-added with the same name. Missing (data saved before the list
+   * existed): none retired.
+   */
+  retired?: RetiredKey[];
+}
+
+/**
+ * A removed key and the name it had (`keyName`). `scope` is where keys are unique: `list`,
+ * `category`, `value:{list}`, `kind:{category}`, `field:{category}`, `choice:{category}/{field}`,
+ * `region:{category}`.
+ */
+export interface RetiredKey {
+  scope: string;
+  key: string;
+  name: string;
 }
 
 /** Ready-made condition lists; their bucket keys are the app's (`raw:A`, `sealed:shrink`, `cond:new`). */
@@ -174,8 +192,130 @@ export const BUILT_IN_CATEGORIES: CategoryDef[] = [
 export function resolveTaxonomy(saved: Partial<Taxonomy> | null | undefined): Taxonomy {
   const categories = saved?.categories?.length ? saved.categories : BUILT_IN_CATEGORIES;
   const own = (saved?.lists ?? []).filter((l) => !RESERVED_LIST_KEYS.includes(l.key));
-  return { categories, lists: [...BUILT_IN_LISTS, ...own] };
+  // Malformed entries are left out; none saved stays missing (the version of older data holds).
+  const retired = Array.isArray(saved?.retired)
+    ? saved.retired.filter(
+        (r): r is RetiredKey =>
+          !!r &&
+          typeof r.scope === 'string' &&
+          typeof r.key === 'string' &&
+          typeof r.name === 'string',
+      )
+    : [];
+  return { categories, lists: [...BUILT_IN_LISTS, ...own], ...(retired.length ? { retired } : {}) };
 }
+
+/** The name a key is made from: English if typed, else the first name (`docs/categories.md`). */
+export const keyName = (names: Names | undefined) =>
+  names?.en?.trim() || Object.values(names ?? {}).find((n) => n.trim()) || '';
+
+/** Names compared when an item is re-added: full-width folded, case and outer spaces ignored. */
+const sameName = (a: string, b: string) => {
+  const x = a.normalize('NFKC').trim().toLowerCase();
+  return x !== '' && x === b.normalize('NFKC').trim().toLowerCase();
+};
+
+/**
+ * The English name the app's texts give a built-in category or kind (`category.{key}`,
+ * `kind.{key}` in `en.json`); passed in, since core has no texts.
+ */
+export type BuiltInName = (scope: 'category' | 'kind', key: string) => string | undefined;
+
+/** Every key the admin's items have, with its scope and name (built-in regions and standard fields aside). */
+function keyEntries(t: Taxonomy, builtInName?: BuiltInName): RetiredKey[] {
+  const out: RetiredKey[] = [];
+  // Built-in categories and kinds have their names in the app's texts, not in the data: a
+  // re-added one is matched by its key, `_` read as a space ("amiibo", "booster box"), and by its
+  // English name in the texts ("Supplies" for `supply`), each a retired entry of its own.
+  const add = (
+    scope: string,
+    key: string,
+    names: Names | undefined,
+    builtIn?: 'category' | 'kind',
+  ) => {
+    const name = keyName(names);
+    if (name || !builtIn) {
+      out.push({ scope, key, name });
+      return;
+    }
+    out.push({ scope, key, name: key.replace(/_/g, ' ') });
+    const text = builtInName?.(builtIn, key)?.trim();
+    if (text && !sameName(text, key.replace(/_/g, ' '))) out.push({ scope, key, name: text });
+  };
+  for (const l of t.lists.filter((x) => !x.builtIn)) {
+    add('list', l.key, l.names);
+    for (const v of l.values) add(`value:${l.key}`, v.key, v.names);
+  }
+  for (const c of t.categories) {
+    const template = BUILT_IN_CATEGORIES.find((x) => x.key === c.key);
+    add('category', c.key, c.names, template ? 'category' : undefined);
+    for (const k of c.kinds) {
+      const builtIn = template?.kinds.some((x) => x.key === k.key);
+      add(`kind:${c.key}`, k.key, k.names, builtIn ? 'kind' : undefined);
+    }
+    for (const f of c.fields.filter((x) => !x.standard)) {
+      add(`field:${c.key}`, f.key, f.names);
+      for (const ch of f.choices ?? []) add(`choice:${c.key}/${f.key}`, ch.key, ch.names);
+    }
+    for (const r of c.regions ?? []) {
+      if (!(REGIONS as readonly string[]).includes(r))
+        add(`region:${c.key}`, r, c.regionNames?.[r]);
+    }
+  }
+  return out;
+}
+
+const hasKey = (list: readonly RetiredKey[], e: RetiredKey) =>
+  list.some((x) => x.scope === e.scope && x.key === e.key);
+
+/**
+ * The retired keys after saving `next` over `prev` (`docs/categories.md`, "Keys"): `prev`'s, plus
+ * every key `prev` had that `next` lacks, with its name. Add-only: an entry is never dropped, even
+ * when its key is given back (removing it again adds nothing new). Built-in region keys and
+ * standard fields are not listed: they are always taken.
+ */
+export function retireKeys(
+  prev: Taxonomy,
+  next: Taxonomy,
+  builtInName?: BuiltInName,
+): RetiredKey[] {
+  const out = [...(prev.retired ?? [])];
+  const kept = keyEntries(next);
+  for (const e of keyEntries(prev, builtInName)) {
+    if (hasKey(kept, e)) continue;
+    if (!out.some((r) => r.scope === e.scope && r.key === e.key && r.name === e.name)) out.push(e);
+  }
+  return out;
+}
+
+/**
+ * True when `next` gives something new a key retired in `prev`, other than back to an item named
+ * like the removed one: the server refuses it (`retired_key`), whatever the form sent.
+ */
+export function reusesRetiredKey(prev: Taxonomy, next: Taxonomy): boolean {
+  const retired = prev.retired ?? [];
+  const before = keyEntries(prev);
+  return keyEntries(next).some(
+    (e) =>
+      !hasKey(before, e) &&
+      hasKey(retired, e) &&
+      !retired.some((r) => r.scope === e.scope && r.key === e.key && sameName(r.name, e.name)),
+  );
+}
+
+/** The retired keys of one scope (see `RetiredKey`). */
+export const retiredIn = (retired: readonly RetiredKey[] | undefined, scope: string) =>
+  (retired ?? []).filter((r) => r.scope === scope).map((r) => r.key);
+
+/** A retired key of `scope` named `name` and not in `used`: given back to a re-added item. */
+export const reclaimedKey = (
+  retired: readonly RetiredKey[] | undefined,
+  scope: string,
+  name: string,
+  used: readonly string[],
+) =>
+  (retired ?? []).find((r) => r.scope === scope && !used.includes(r.key) && sameName(r.name, name))
+    ?.key;
 
 /** Item types of the built-in templates keep today's keys (roles and orders are saved by them). */
 const BUILT_IN_TYPES: Record<string, string> = {

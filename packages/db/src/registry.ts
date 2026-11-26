@@ -179,14 +179,6 @@ export async function setCurrencySettings(db: Db, value: CurrencySettings): Prom
   await saveSetting(db, 'currency', value);
 }
 
-/** The admin's categories and condition lists (S16). */
-export async function setTaxonomy(db: Pick<Db, 'insert'>, value: Taxonomy): Promise<void> {
-  await saveSetting(db, 'categories', {
-    categories: value.categories,
-    lists: value.lists.filter((l) => !l.builtIn),
-  });
-}
-
 /** The app's primary and secondary language (S16, admins). */
 export async function setLanguageSettings(db: Db, value: LanguageSettings): Promise<void> {
   await saveSetting(db, 'languages', value);

@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { adminOnly } from '@/lib/auth/guard';
 import { getLanguages } from '@/lib/languages';
 import { getTaxonomy } from '@/lib/taxonomy';
+import en from '../../../../../../messages/en.json';
 import { CategoriesForm } from '../../categories-form';
 import { SetLinesForm } from '../../set-lines-form';
 
@@ -41,6 +42,7 @@ export default async function CategoriesSettingsPage() {
             taxonomy={taxonomy}
             usage={usage}
             languages={[languages.primary, ...(languages.secondary ? [languages.secondary] : [])]}
+            englishNames={{ category: en.category, kind: en.kind }}
           />
         </CardContent>
       </Card>

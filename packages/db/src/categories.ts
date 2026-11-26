@@ -1,6 +1,7 @@
 // The admin's categories (requirements S16 part 3): how many items use each part, what a change
 // touches, and saving it (items follow: item types, removed fields and values cleared).
 import {
+  type BuiltInName,
   type ConditionList,
   RESERVED_LIST_KEYS,
   type Taxonomy,
@@ -8,12 +9,14 @@ import {
   conditionListOf,
   itemTypeKey,
   resolveTaxonomy,
+  retireKeys,
+  reusesRetiredKey,
   taxonomyVersion,
 } from '@tora/core';
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from './client';
 import { DomainError } from './mutations';
-import { forgetRegistry, loadSourceRegistry, setTaxonomy } from './registry';
+import { forgetRegistry, loadSourceRegistry, saveSetting } from './registry';
 import { appSettings, holdings, products } from './schema';
 
 /** Items per category, kind, custom field and choice; lots per condition-list value. */
@@ -83,6 +86,8 @@ export interface TaxonomyChange {
   blocked: string[];
   /** Items or lots whose data changes, by reason: `{ code, name, count }`. */
   touched: { code: string; name: string; count: number }[];
+  /** After a save: what was stored, its retired keys included. */
+  saved?: Taxonomy;
 }
 
 export function taxonomyChange(
@@ -91,6 +96,8 @@ export function taxonomyChange(
   usage: CategoryUsage,
 ): TaxonomyChange {
   const blocked = checkTaxonomy(next);
+  // A key removed in an earlier save is never given to something new (G46).
+  if (reusesRetiredKey(prev, next)) blocked.push('retired_key');
   const touched: TaxonomyChange['touched'] = [];
   for (const before of prev.categories) {
     const after = next.categories.find((c) => c.key === before.key);
@@ -167,6 +174,8 @@ export async function saveTaxonomy(
   confirmed: boolean,
   /** The form's `taxonomyVersion`: checked again inside the write, so two saves cannot both pass. */
   loaded?: string,
+  /** English names of the built-in categories and kinds (the app's texts), retired with them. */
+  builtInName?: BuiltInName,
 ): Promise<TaxonomyChange> {
   const prev = (await loadSourceRegistry(db)).taxonomy!;
   const change = taxonomyChange(prev, next, await categoryUsage(db));
@@ -175,18 +184,18 @@ export async function saveTaxonomy(
 
   // All or nothing, the setting last: items never follow a taxonomy that was not saved.
   let stale = false;
+  let saved: Taxonomy | undefined;
   await db.transaction(async (tx) => {
-    if (loaded !== undefined) {
-      // Read fresh (not the cached registry): another save may have landed since the check.
-      const [row] = await tx
-        .select({ value: appSettings.value })
-        .from(appSettings)
-        .where(eq(appSettings.key, 'categories'));
-      const stored = resolveTaxonomy(row?.value as Partial<Taxonomy> | undefined);
-      if (taxonomyVersion(stored) !== loaded) {
-        stale = true;
-        return;
-      }
+    // Read fresh (not the cached registry): another save may have landed since the check, and
+    // its retired keys must be kept.
+    const [row] = await tx
+      .select({ value: appSettings.value })
+      .from(appSettings)
+      .where(eq(appSettings.key, 'categories'));
+    const stored = resolveTaxonomy(row?.value as Partial<Taxonomy> | undefined);
+    if (loaded !== undefined && taxonomyVersion(stored) !== loaded) {
+      stale = true;
+      return;
     }
     // Removed custom fields, choices and regions leave the items.
     for (const c of next.categories) {
@@ -242,9 +251,21 @@ export async function saveTaxonomy(
         await tx.update(holdings).set({ conditionValue: null }).where(eq(holdings.id, lot.id));
       }
     }
-    await setTaxonomy(tx, next);
+    // Retired keys are the server's: kept from what is stored, never taken from `next` (an empty
+    // list is left out, so older data and its version read the same).
+    const retired = retireKeys(stored, next, builtInName);
+    saved = {
+      categories: next.categories,
+      lists: next.lists,
+      ...(retired.length ? { retired } : {}),
+    };
+    await saveSetting(tx, 'categories', {
+      categories: next.categories,
+      lists: next.lists.filter((l) => !l.builtIn),
+      ...(retired.length ? { retired } : {}),
+    });
   });
   // A registry read on another connection before the commit may have cached the old taxonomy.
   forgetRegistry();
-  return stale ? { blocked: ['stale'], touched: [] } : change;
+  return stale ? { blocked: ['stale'], touched: [] } : { ...change, saved };
 }
