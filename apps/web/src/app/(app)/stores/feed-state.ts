@@ -1,4 +1,4 @@
-import { DEFAULT_FEED_PREFS, boardSilentMinutes, silentMs } from '@tora/core';
+import { DEFAULT_FEED_PREFS, boardSilentMinutes, boardSilentMs, silentMs } from '@tora/core';
 
 /** The feed as /api/stores/state reports it (null: it never sent anything). */
 export interface FeedState {
@@ -7,7 +7,14 @@ export interface FeedState {
   board: string | null;
   posts: number;
   next: { board: string | null; at: string } | null;
-  watched: { key: string; readAt: string | null }[];
+  watched: {
+    key: string;
+    readAt: string | null;
+    /** Its last visit, the waits it keeps and its own announced next visit (no silence). */
+    at?: string | null;
+    waits?: [string, number][] | null;
+    next?: string | null;
+  }[];
   /** The boards counted for each board's silence limit (watchedBoards). */
   count: number;
 }
@@ -52,20 +59,26 @@ export function feedDown(
 
 /**
  * Whether a board gave no posts for longer than its limit (boardSilentMinutes of the person's and
- * the boards watched, as watchedBoards counts them), not counting the wait the feed's last push
- * announced.
+ * the boards watched, as watchedBoards counts them), not counting the waits the feed announced
+ * (`boardSilentMs`: those kept with the board and the last push's). A board that never gave posts
+ * is quiet.
  */
 export function boardQuiet(
-  readAt: string | null,
+  board: {
+    readAt: string | null;
+    at?: string | null;
+    waits?: [string, number][] | null;
+    next?: string | null;
+  },
   feed: { at: string; next?: FeedState['next'] } | null,
   watched: number,
   silentMinutes: number,
   now = Date.now(),
 ) {
-  if (!readAt) return true;
+  if (!board.readAt) return true;
   const seen = feed ? Date.parse(feed.at) : Number.NaN;
   return (
-    silentMs(Date.parse(readAt), seen, feed?.next?.at, now) >
+    boardSilentMs({ ...board, at: board.at ?? board.readAt }, seen, feed?.next?.at, now) >
     boardSilentMinutes(silentMinutes, watched) * 60_000
   );
 }

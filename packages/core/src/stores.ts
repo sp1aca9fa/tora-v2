@@ -196,7 +196,10 @@ export function feedSilentMinutes(prefs: Pick<StoreFeedPrefs, 'silentMinutes'> |
  * (long gaps now and then) and a visit to a newest page's page before takes a turn too, so a round
  * of the boards takes about twice their number of pages. Simulated (pages 180-300 s apart, 15-hour
  * days, with pages before): at 15 min x boards, 3 boards gave ~3.9 false alerts a day and 4 boards
- * ~7.6; at x2, 0.03 and 0.33 (review of the board userscript 1.19, round 2, 2026-11-26).
+ * ~7.6; at x2, 0.03 and 0.33 (review of the board userscript 1.19, round 2, 2026-11-26). Rerun
+ * with steps and blocks, earlier waits kept, days carried over (board-silence-wait, 2026-11-26):
+ * at x2 and 15 min with the wait cap, 3 boards 0.03-0.18 a day, 4 boards 0.21-0.31, 6 boards
+ * 0.54-0.70, 10 boards ~1; at 30 or 60 min 0.03 or less (docs/rules/alerts.md Numbers).
  */
 export const BOARD_ROUND_FACTOR = 2;
 
@@ -213,22 +216,33 @@ export function boardSilentMinutes(silentMinutes: number, watched: number) {
 export const WATCHED_RECENT_HOURS = 6;
 
 /**
+ * A board's visit for watchedBoards: its time, and the waits the feed announced since (ms, not
+ * counted as time past; boardVisits). A bare time has no wait.
+ */
+export type BoardVisit =
+  string | null | undefined | { at: string | null | undefined; waitedMs?: number | null };
+
+/**
  * How many boards the feed watches, for the boards' silence limit: the larger of the boards its
  * last push named (`watching`) and the boards visited (`visits`, each a board's last visit time)
  * in the last WATCHED_RECENT_HOURS. With one tab per board, each push names only its own board, so
- * `watching` alone would count 1 (review of the board userscript 1.19, round 2, 2026-11-26). A
- * visit time missing or unreadable counts as no recent visit; none at all gives 0
- * (boardSilentMinutes reads it as one).
+ * `watching` alone would count 1 (review of the board userscript 1.19, round 2, 2026-11-26). The
+ * waits the feed announced since a visit (its `waitedMs`) are no time past: after a 7-hour block
+ * the boards read before it still count (board-silence-wait, 2026-11-26). A visit time missing or
+ * unreadable counts as no recent visit; none at all gives 0 (boardSilentMinutes reads it as one).
  */
 export function watchedBoards(
   watching: readonly string[] | null | undefined,
-  visits: readonly (string | null | undefined)[],
+  visits: readonly BoardVisit[],
   now: number,
 ): number {
   const after = now - WATCHED_RECENT_HOURS * 3_600_000;
-  const recent = visits.filter((at) => {
+  const recent = visits.filter((v) => {
+    const at = v && typeof v === 'object' ? v.at : v;
+    const w = v && typeof v === 'object' ? v.waitedMs : 0;
+    const waited = typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : 0;
     const t = at ? Date.parse(at) : Number.NaN;
-    return !Number.isNaN(t) && t >= after;
+    return !Number.isNaN(t) && t + waited >= after;
   }).length;
   return Math.max(watching?.length ?? 0, recent);
 }
@@ -239,8 +253,7 @@ export function watchedBoards(
  * from that push (`seenAt`) to the next visit it named (`nextAt`; none or unreadable: no wait).
  * A feed waiting for its next visit (a step, a blocked board's retry) is not silent, so for the
  * feed silence counts from max(last push, next visit); a next visit past by more than the limit
- * is silent as usual. A board's count only pauses for that same wait: a board visited but giving
- * no posts stays silent (review of the board userscript 1.19, 2026-11-26).
+ * is silent as usual. A board's count also leaves out the earlier waits it keeps (boardSilentMs).
  */
 export function silentMs(
   since: number,
@@ -254,6 +267,207 @@ export function silentMs(
       ? 0
       : Math.max(0, Math.min(next, now) - Math.max(seenAt, since));
   return now - since - waited;
+}
+
+/**
+ * A wait a board keeps is one a page without posts announced (the tracker's step after an access
+ * check, a blocked site's retry), longer than this: the board userscript's pages are 3 to 5
+ * minutes apart and its shortest step is 15 minutes. A page with posts announcing a long next
+ * visit (one tab of many, its turn far off) is the round itself, not a wait (board-silence-wait,
+ * code review round 1, 2026-11-26).
+ */
+export const KEPT_WAIT_MINUTES = 10;
+/** A board keeps this many waits at most (the oldest go first: then more silence, never less). */
+export const KEPT_WAITS = 20;
+
+/**
+ * At most this much announced waiting is taken off a board's silence since its last posts (or
+ * the count's start): the board userscript's longest block (480 minutes). A board whose every
+ * page is empty (stuck on a check, a changed page, a whole site refusing) makes the tracker step
+ * and block without end, all of it announced: without a cap it would never be told (board-
+ * silence-wait, code review round 2, 2026-11-26). Owner to confirm (actions C).
+ */
+export const BOARD_WAIT_CAP_MINUTES = 480;
+
+/** A wait kept: when it began (ISO time) and how long it lasted (ms). */
+export type KeptWait = [from: string, ms: number];
+
+/**
+ * The waits a board keeps in its stored state: `waits`, the announced waits since its last posts
+ * (its last visit while it never gave any), each from the time it began; `next`, the next visit
+ * its own last push announced, when that push was a page without posts and the wait longer than
+ * KEPT_WAIT_MINUTES (with one tab per board, another tab's push replaces the feed's next).
+ */
+export interface BoardWaits {
+  at: string;
+  readAt: string | null;
+  posts: number;
+  waits?: KeptWait[] | null;
+  next?: string | null;
+}
+
+/** The kept waits as [start, end] (ms), unreadable ones left out. */
+function spansOf(waits: readonly KeptWait[] | null | undefined): [number, number][] {
+  const out: [number, number][] = [];
+  for (const w of waits ?? []) {
+    if (!Array.isArray(w)) continue;
+    const from = typeof w[0] === 'string' ? Date.parse(w[0]) : Number.NaN;
+    const ms = w[1];
+    if (Number.isNaN(from) || typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) continue;
+    out.push([from, from + ms]);
+  }
+  return out;
+}
+
+/** How much of [from, to] the spans cover (ms), overlaps counted once. */
+function covered(spans: [number, number][], from: number, to: number): number {
+  const parts = spans
+    .map(([a, b]): [number, number] => [Math.max(a, from), Math.min(b, to)])
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  let total = 0;
+  let end = Number.NEGATIVE_INFINITY;
+  for (const [a, b] of parts) {
+    if (b <= end) continue;
+    total += b - Math.max(a, end);
+    end = b;
+  }
+  return total;
+}
+
+/** A wait [from, to] (ms) added to a board's kept waits: those over before `origin` dropped. */
+function keep(
+  waits: readonly KeptWait[] | null | undefined,
+  from: number,
+  to: number,
+  origin: number,
+) {
+  const start = Math.max(from, Number.isNaN(origin) ? from : origin);
+  const kept = (waits ?? []).filter((w) => {
+    const [a, b] = spansOf([w])[0] ?? [Number.NaN, Number.NaN];
+    return !Number.isNaN(a) && (Number.isNaN(origin) || b > origin);
+  });
+  if (!(to > start)) return kept;
+  // The same wait seen twice (the board's own, and every board's once another tab pushed): one
+  // slot, the longer.
+  const same = kept.findIndex((w) => Date.parse(w[0]) === start);
+  if (same >= 0) {
+    const out = [...kept];
+    out[same] = [kept[same]![0], Math.max(kept[same]![1], to - start)];
+    return out;
+  }
+  return [...kept, [toLocalIso(new Date(start)), to - start] as KeptWait].slice(-KEPT_WAITS);
+}
+
+/** When a wait announced at `at` for `nextAt` is kept: readable and longer than KEPT_WAIT_MINUTES. */
+const longWait = (at: number, nextAt: string | null | undefined) => {
+  const next = nextAt ? Date.parse(nextAt) : Number.NaN;
+  return !Number.isNaN(at) && !Number.isNaN(next) && next - at > KEPT_WAIT_MINUTES * 60_000;
+};
+
+/**
+ * The boards after a push of board `key` (`visit`: its new time, posts read and last posts),
+ * whose next visit is `nextAt`, at `now` (board-silence-wait, 2026-11-26; docs/store-feeds.md "No
+ * silent failures"):
+ * - when the previous push (at `prevSeen`) was a page without posts announcing a long wait (that
+ *   board's `next`), every board keeps it, from that push to its end or now when sooner: the tab
+ *   waited before any board;
+ * - the pushed board keeps the wait its own last push announced, to its end or now;
+ * - its waits are dropped when it gives posts (its silence starts again), and it keeps this push's
+ *   next visit only for a page without posts announcing a long wait.
+ * A missing or unreadable time adds nothing.
+ */
+export function boardsAfterPush<T extends BoardWaits>(
+  boards: Record<string, T>,
+  prevSeen: string | null | undefined,
+  key: string,
+  visit: T,
+  nextAt: string | null | undefined,
+  now: number,
+): Record<string, T> {
+  const seen = prevSeen ? Date.parse(prevSeen) : Number.NaN;
+  const announcer = Object.values(boards).find(
+    (b) => b.at === prevSeen && b.posts === 0 && longWait(seen, b.next),
+  );
+  const out: Record<string, T> = {};
+  for (const [k, b] of Object.entries(boards)) {
+    const origin = Date.parse(b.readAt ?? b.at);
+    out[k] = announcer
+      ? { ...b, waits: keep(b.waits, seen, Math.min(Date.parse(announcer.next!), now), origin) }
+      : b;
+  }
+  const had = out[key];
+  // Its own last push's wait, unless that push was the previous one (kept just above).
+  const last = boards[key];
+  const own = last && last !== announcer && longWait(Date.parse(last.at), last.next) ? last : null;
+  const origin = Date.parse(visit.readAt ?? visit.at);
+  const waits =
+    visit.readAt === visit.at
+      ? []
+      : own
+        ? keep(had?.waits, Date.parse(own.at), Math.min(Date.parse(own.next!), now), origin)
+        : keep(had?.waits, 0, 0, origin);
+  const at = Date.parse(visit.at);
+  out[key] = {
+    ...visit,
+    waits,
+    next: visit.posts === 0 && longWait(at, nextAt) ? nextAt! : null,
+  };
+  return out;
+}
+
+/**
+ * How much of the time from `from` to `now` (ms) the feed was waiting as announced, for one
+ * board: the waits it keeps, the wait its own last push announced, and the one the feed's last
+ * push (`seenAt`) announced (`nextAt`, any length), each to its end or now; overlaps count once.
+ */
+export function boardWaitedMs(
+  board: Pick<BoardWaits, 'at' | 'waits' | 'next'>,
+  from: number,
+  seenAt: number,
+  nextAt: string | null | undefined,
+  now: number,
+): number {
+  const spans = spansOf(board.waits);
+  const next = nextAt ? Date.parse(nextAt) : Number.NaN;
+  if (!Number.isNaN(seenAt) && !Number.isNaN(next)) spans.push([seenAt, Math.min(next, now)]);
+  const at = Date.parse(board.at);
+  if (longWait(at, board.next)) spans.push([at, Math.min(Date.parse(board.next!), now)]);
+  return covered(spans, from, now);
+}
+
+/**
+ * How long a board has given no posts (ms): from its last posts (its last visit while it never
+ * gave any), or `startedAt` when later (the server's or the tracking hours' start), less the time
+ * the feed waited as announced after that (boardWaitedMs): only the part of a wait after the
+ * count's start is taken off, so a wait before a night or a restart never shortens today's
+ * silence, and none is taken off twice (board-silence-wait, 2026-11-26); at most
+ * BOARD_WAIT_CAP_MINUTES in all, so a board that never gives posts is told. An unreadable time
+ * gives NaN (not silent).
+ */
+export function boardSilentMs(
+  board: Pick<BoardWaits, 'at' | 'readAt' | 'waits' | 'next'>,
+  seenAt: number,
+  nextAt: string | null | undefined,
+  now: number,
+  startedAt = 0,
+): number {
+  const since = Math.max(Date.parse(board.readAt ?? board.at), startedAt);
+  const waited = boardWaitedMs(board, since, seenAt, nextAt, now);
+  return now - since - Math.min(waited, BOARD_WAIT_CAP_MINUTES * 60_000);
+}
+
+/** The boards' visits for watchedBoards, each with the time waited since (boardWaitedMs). */
+export function boardVisits(
+  boards: readonly Pick<BoardWaits, 'at' | 'waits' | 'next'>[],
+  seenAt: number,
+  nextAt: string | null | undefined,
+  now: number,
+): BoardVisit[] {
+  return boards.map((b) => ({
+    at: b.at,
+    waitedMs: boardWaitedMs(b, Date.parse(b.at), seenAt, nextAt, now),
+  }));
 }
 
 /**

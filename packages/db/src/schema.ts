@@ -1315,6 +1315,13 @@ export interface BoardState {
   posts: number;
   readAt: string | null;
   alertedAt?: string | null;
+  /**
+   * The long waits the feed announced since the board's last posts ([from, ms]), and the next
+   * visit its own last push announced when that was a page without posts: no silence
+   * (BoardWaits in @tora/core). Older rows have none.
+   */
+  waits?: [string, number][] | null;
+  next?: string | null;
 }
 
 /** When and where a feed says it reads next (the Stores pages show it on time, due or late). */

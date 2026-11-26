@@ -77,9 +77,7 @@ export function FeedPill({ admin, silentMinutes }: { admin: boolean; silentMinut
     });
     const next = feed.next ? Date.parse(feed.next.at) - now : null;
     const nextBoard = feed.next?.board ?? feed.board ?? '';
-    const quiet = feed.watched.filter((b) =>
-      boardQuiet(b.readAt, feed, feed.count, silentMinutes, now),
-    );
+    const quiet = feed.watched.filter((b) => boardQuiet(b, feed, feed.count, silentMinutes, now));
     if (silent) {
       tone = 'silent';
       text = t('silent', { time: clock(feed.at) });

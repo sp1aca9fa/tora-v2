@@ -444,6 +444,15 @@ const WIRING: Record<string, Record<string, Row>> = {
     'Store feed silence: a board counts as watched if visited within': {
       checks: [c('WATCHED_RECENT_HOURS', plain(' hours'))],
     },
+    'Store feed silence: a board keeps a wait a page without posts announced when longer than': {
+      checks: [c('KEPT_WAIT_MINUTES', plain(' minutes'))],
+    },
+    'Store feed silence: the waits a board keeps, at most': {
+      checks: [c('KEPT_WAITS', plain())],
+    },
+    "Store feed silence: the waits taken off a board's silence, at most": {
+      checks: [c('BOARD_WAIT_CAP_MINUTES', plain(' minutes'))],
+    },
     'Store feed silence: told again every': {
       checks: [c('REMIND_HOURS', plain(' hours'))],
       notChecked: [['packages/db/src/stores.ts', 'the file, not a constant']],

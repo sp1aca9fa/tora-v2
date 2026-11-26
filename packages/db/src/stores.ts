@@ -4,6 +4,9 @@ import {
   type CodeMeaning,
   DEFAULT_FEED_PREFS,
   boardSilentMinutes,
+  boardSilentMs,
+  boardVisits,
+  boardsAfterPush,
   watchedBoards,
   feedSilentMinutes,
   silentMs,
@@ -522,24 +525,33 @@ export async function receivePush(
   const had = token?.boards?.[key];
   const seen = push.seen ?? push.posts.length;
   const read = seen > 0;
-  const board: BoardState = {
-    at,
-    posts: seen,
-    readAt: read ? at : (had?.readAt ?? null),
-    alertedAt: read ? null : (had?.alertedAt ?? null),
-  };
+  const nextAt = push.next ? toLocalIso(new Date(push.next.at)) : null;
+  // A long wait a page without posts announced (a step, a blocked site's retry) is no board's
+  // silence: kept with the boards until they give posts (boardsAfterPush; board-silence-wait,
+  // 2026-11-26).
+  const boards = boardsAfterPush<BoardState>(
+    token?.boards ?? {},
+    token?.lastSeenAt,
+    key,
+    {
+      at,
+      posts: seen,
+      readAt: read ? at : (had?.readAt ?? null),
+      alertedAt: read ? null : (had?.alertedAt ?? null),
+    },
+    nextAt,
+    now.getTime(),
+  );
   await db
     .update(feedTokens)
     .set({
       lastSeenAt: at,
       lastSource: push.source,
       silenceAlertedAt: null,
-      boards: { ...token?.boards, [key]: board },
+      boards,
       ...(push.watching ? { watching: push.watching } : {}),
       ...(push.offered ? { offered: push.offered } : {}),
-      next: push.next
-        ? { board: push.next.board ?? null, at: toLocalIso(new Date(push.next.at)) }
-        : null,
+      next: push.next && nextAt ? { board: push.next.board ?? null, at: nextAt } : null,
     })
     .where(eq(feedTokens.userId, userId));
   const resumed = !!token?.silenceAlertedAt;
@@ -779,10 +791,11 @@ const shortAt = (iso: string) => toLocalIso(new Date(iso)).slice(5, 16).replace(
  * Boards of a running feed that gave no posts for longer than the limit (counted from the app's
  * start when that is later: time the server was off is no board's silence), each told once and
  * again every 2 hours while it lasts. The limit is boardSilentMinutes of the person's and the
- * boards watched (watchedBoards: the feed reads them in turn), and the wait the last push
- * announced is no silence (`silentMs`).
+ * boards watched (watchedBoards: the feed reads them in turn), and the waits the feed announced
+ * are no silence (`boardSilentMs`: those kept with the board and the last push's, at most
+ * BOARD_WAIT_CAP_MINUTES). Exported for its tests (checkFeeds calls it).
  */
-async function checkBoards(
+export async function checkBoards(
   db: Db,
   ctx: AlertContext,
   user: typeof users.$inferSelect,
@@ -792,27 +805,31 @@ async function checkBoards(
   startedAt: number,
 ): Promise<number> {
   const boards = token.boards ?? {};
+  const seenAt = token.lastSeenAt ? Date.parse(token.lastSeenAt) : Number.NaN;
   const watched = watchedBoards(
     token.watching,
-    Object.values(boards).map((b) => b.at),
+    boardVisits(Object.values(boards), seenAt, token.next?.at, now.getTime()),
     now.getTime(),
   );
   const limit = boardSilentMinutes(silentMinutes, watched) * 60_000;
-  const seenAt = token.lastSeenAt ? Date.parse(token.lastSeenAt) : Number.NaN;
   const remind = now.getTime() - REMIND_HOURS * 3_600_000;
-  const quiet = Object.entries(boards).filter(
+  const silent = Object.entries(boards).filter(
     ([, b]) =>
-      silentMs(
-        Math.max(Date.parse(b.readAt ?? b.at), startedAt),
-        seenAt,
-        token.next?.at,
-        now.getTime(),
-      ) > limit &&
+      boardSilentMs(b, seenAt, token.next?.at, now.getTime(), startedAt) > limit &&
       (!b.alertedAt || Date.parse(b.alertedAt) < remind),
   );
-  if (!quiet.length) return 0;
+  if (!silent.length) return 0;
   const t = await textsFor(db, user, ctx);
   const base = await appUrl(db);
+  // Read again before telling: a board that gave posts since checkFeeds read the feed is not told,
+  // and a push meanwhile keeps its boards (only the alerts' times change).
+  const [fresh] = await db
+    .select({ boards: feedTokens.boards })
+    .from(feedTokens)
+    .where(eq(feedTokens.userId, user.id));
+  const current = fresh?.boards ?? boards;
+  const quiet = silent.filter(([key, b]) => current[key] && current[key].readAt === b.readAt);
+  if (!quiet.length) return 0;
   const lines = quiet.map(([key, b]) =>
     fillText(
       t.boardSilent ??
@@ -826,8 +843,8 @@ async function checkBoards(
     ),
   );
   const at = toLocalIso(now);
-  const next = { ...boards };
-  for (const [key, b] of quiet) next[key] = { ...b, alertedAt: at };
+  const next = { ...current };
+  for (const [key] of quiet) if (next[key]) next[key] = { ...next[key], alertedAt: at };
   await db.update(feedTokens).set({ boards: next }).where(eq(feedTokens.userId, user.id));
   await sendToUser(
     db,
@@ -1569,11 +1586,19 @@ export async function storesState(db: Db, userId: string, now = Date.now()) {
           watched: (token.watching ?? boards.map(([key]) => key)).map((key) => ({
             key,
             readAt: token.boards?.[key]?.readAt ?? null,
+            at: token.boards?.[key]?.at ?? null,
+            waits: token.boards?.[key]?.waits ?? null,
+            next: token.boards?.[key]?.next ?? null,
           })),
           // The boards counted for each board's silence limit (watchedBoards, as checkBoards).
           count: watchedBoards(
             token.watching,
-            boards.map(([, b]) => b.at),
+            boardVisits(
+              boards.map(([, b]) => b),
+              Date.parse(token.at),
+              token.next?.at,
+              now,
+            ),
             now,
           ),
         }

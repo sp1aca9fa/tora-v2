@@ -11,6 +11,7 @@ import {
   addGlossary,
   boardsToWatch,
   addStore,
+  checkBoards,
   checkFeeds,
   dropOldImages,
   feedStatus,
@@ -44,7 +45,7 @@ import {
   trackNow,
   trackerState,
 } from './stores';
-import { storeNotices, storePosts, users } from './schema';
+import { feedTokens, storeNotices, storePosts, users } from './schema';
 import { replayMarkdown, replayNotices, replayTotals } from './stores-replay';
 import { createUser, setPreferences } from './users';
 
@@ -229,8 +230,8 @@ it("shows the feed's last read and its next one on the Stores pages", async () =
     posts: 12,
     next: { board: 'store-b', at: toLocalIso(new Date(next.at)) },
     watched: [
-      { key: 'store-a', readAt: toLocalIso(now) },
-      { key: 'store-b', readAt: null },
+      { key: 'store-a', readAt: toLocalIso(now), at: toLocalIso(now), waits: [], next: null },
+      { key: 'store-b', readAt: null, at: null, waits: null, next: null },
     ],
     count: 2,
   });
@@ -698,6 +699,153 @@ describe('the wait a push announces (its next visit)', () => {
     sent = [];
     expect(await checkFeeds(db, ctx, at(14))).toBe(0);
     expect(await checkFeeds(db, ctx, at(16))).toBe(1);
+  });
+
+  // Any board of the feed, with its next visit in `nextIn` minutes.
+  const page = (
+    board: string,
+    posts: ReturnType<typeof post>[],
+    minutes: number,
+    nextIn: number,
+    watching?: string[],
+  ) =>
+    receivePush(
+      db,
+      uid,
+      {
+        source: 'myboard',
+        board,
+        chain: board,
+        posts,
+        ...(watching ? { watching } : {}),
+        next: { board: null, at: at(minutes + nextIn).toISOString() },
+      },
+      at(minutes),
+    );
+
+  it("keeps an earlier blocked wait off every board's silence after the next push", async () => {
+    await page('y', [post('y1', '駅前')], 0, 4);
+    // x's page shows nothing, the site refusing: its next try in 3 hours.
+    await page('x', [], 4, 180);
+    // Back: x shows its posts (held), the next page in 4 minutes.
+    await page('x', [post('x1', 'KTA')], 184, 4);
+    sent = [];
+    // y last gave posts at 0: 190 minutes, less the 180 waited and the 4 announced: no silence.
+    expect(await checkFeeds(db, ctx, at(186))).toBe(0);
+    const state = (await storesState(db, uid, at(186).getTime())).status!;
+    const y = state.watched.find((b) => b.key === 'y')!;
+    expect(y.waits).toEqual([[toLocalIso(at(4)), 180 * 60_000]]);
+    // Only x read from then on. Two boards: y is told past 15 x 2 x 2 = 60 minutes of its own
+    // silence (the 4 before the block and the time since).
+    for (let m = 188; m <= 240; m += 4) await page('x', [post('x1', 'KTA')], m, 4);
+    expect(await checkFeeds(db, ctx, at(240))).toBe(0);
+    expect(await checkFeeds(db, ctx, at(246))).toBe(1);
+    expect(sent.at(-1)).toContain('the y board');
+    // x gave posts: its kept wait is gone; y gives posts: so is its own.
+    const after = await feedStatus(db, uid);
+    expect(after!.boards.x?.waits).toEqual([]);
+    await page('y', [post('y1', '駅前')], 248, 4);
+    expect((await feedStatus(db, uid))!.boards.y).toMatchObject({ waits: [], next: null });
+  });
+
+  it('keeps the step waits of a refusing board off the other board', async () => {
+    await page('b', [post('b1', '駅前')], 0, 3);
+    // a shows the access check: steps of 15, 30 and 60 minutes, each before any board.
+    await page('a', [], 3, 15);
+    await page('a', [], 18, 30);
+    await page('a', [], 48, 60);
+    await page('a', [post('a1', 'KTA')], 108, 4);
+    sent = [];
+    // b: 110 minutes since its posts, less the 15, 30 and 60 kept (the 15-minute step too, at a
+    // limit of 15) and the 2 of the last wait: 3, under 60.
+    expect(await checkFeeds(db, ctx, at(110))).toBe(0);
+    expect(sent).toEqual([]);
+    expect((await feedStatus(db, uid))!.boards.b?.waits).toHaveLength(3);
+  });
+
+  it('tells a board whose every page is empty within the cap and its limit', async () => {
+    await page('x', [post('x1', 'KTA')], 0, 4);
+    // Stuck on an access check: steps of 15, 30 and 60 minutes, then blocks of 4 hours, all
+    // announced. One board: 15 x 1 x 2 = 30 minutes past the 480 the cap takes off.
+    await page('x', [], 4, 15);
+    await page('x', [], 19, 30);
+    await page('x', [], 49, 60);
+    await page('x', [], 109, 240);
+    await page('x', [], 349, 240);
+    sent = [];
+    expect(await checkFeeds(db, ctx, at(508))).toBe(0);
+    expect(await checkFeeds(db, ctx, at(512))).toBe(1);
+    // The feed itself pushes as it announced: only the board's line.
+    expect(sent).toHaveLength(1);
+    expect(sent.at(-1)).toContain('the x board');
+  });
+
+  it('tells every board of a site whose pages are all empty', async () => {
+    await page('a', [post('a1', 'KTA')], 0, 4);
+    await page('b', [post('b1', 'KTA')], 4, 4);
+    await page('c', [post('c1', 'KTA')], 8, 2);
+    // The site changed: every page empty from 10, the tracker stepping, then blocking.
+    await page('a', [], 10, 15);
+    await page('b', [], 25, 30);
+    await page('c', [], 55, 60);
+    await page('a', [], 115, 240);
+    await page('b', [], 355, 240);
+    sent = [];
+    // Three boards: 90 minutes past the cap's 480. a at 570: 570 - 480 = 90, exactly the limit.
+    expect(await checkFeeds(db, ctx, at(570))).toBe(0);
+    expect(await checkFeeds(db, ctx, at(584))).toBe(3);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('does not tell a board that gave posts after the check read the feed', async () => {
+    await page('y', [post('y1', '駅前')], 0, 4);
+    for (let m = 4; m <= 64; m += 4) await page('x', [post('x1', 'KTA')], m, 4);
+    const [user] = await db.select().from(users).where(eq(users.id, uid));
+    const [stale] = await db.select().from(feedTokens).where(eq(feedTokens.userId, uid));
+    expect((await storesState(db, uid, at(66).getTime())).status?.count).toBe(2);
+    // y gives posts between the check's read and its write.
+    await page('y', [post('y1', '駅前')], 66, 4);
+    sent = [];
+    expect(await checkBoards(db, ctx, user!, stale!, 15, at(66), 0)).toBe(0);
+    expect(sent).toEqual([]);
+    expect((await feedStatus(db, uid))!.boards.y?.alertedAt).toBeNull();
+    // The feed as read: y silent 64 minutes (2 boards: 60), so it was quiet then.
+    expect(stale!.boards?.y?.readAt).toBe(toLocalIso(at(0)));
+  });
+
+  it('tells a dead board among seven tabs, each push announcing its next page in 18 minutes', async () => {
+    const tabs = ['t1', 't2', 't3', 't4', 't5', 't6'];
+    await page('d', [post('d1', '駅前')], 0, 18, ['d']);
+    // d's tab is gone; the other six take turns, each page with posts, 3 minutes apart.
+    for (let m = 3, i = 0; m <= 228; m += 3, i++) {
+      const tab = tabs[i % tabs.length]!;
+      await page(tab, [post(`${tab}-1`, 'KTA')], m, 18, [tab]);
+    }
+    sent = [];
+    // Seven boards: 15 x 7 x 2 = 210 minutes of d's silence; the pages with posts are no wait.
+    expect((await storesState(db, uid, at(228).getTime())).status?.count).toBe(7);
+    expect(await checkFeeds(db, ctx, at(200))).toBe(0);
+    expect(await checkFeeds(db, ctx, at(228))).toBe(1);
+    expect(sent.at(-1)).toContain('the d board');
+  });
+
+  it('counts the boards read before a long block as watched, with one tab per board', async () => {
+    // Three tabs, one board each; c gave posts an hour ago, then pages without (a slow board).
+    await page('c', [post('c1', '駅前')], -60, 4, ['c']);
+    for (let m = -56; m <= -20; m += 12) {
+      await page('a', [post('a1', 'KTA')], m, 4, ['a']);
+      await page('b', [post('b1', 'KTA')], m + 4, 4, ['b']);
+      await page('c', [], m + 8, 4, ['c']);
+    }
+    // Refused (a page without posts): every board waits 7 hours; then a's tab reads again.
+    await page('a', [], 0, 420, ['a']);
+    await page('a', [post('a1', 'KTA')], 421, 4, ['a']);
+    sent = [];
+    // c: 63 minutes of its own silence (483 since its posts, less the 420). Its visit and b's, 7 hours ago, come before the block:
+    // 3 boards still watched (90 minutes), not 1 (30).
+    expect((await storesState(db, uid, at(423).getTime())).status?.count).toBe(3);
+    expect(await checkFeeds(db, ctx, at(423))).toBe(0);
+    expect(sent).toEqual([]);
   });
 
   it('still tells a board visited without posts, the feed sending on time', async () => {

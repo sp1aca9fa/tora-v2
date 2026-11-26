@@ -32,13 +32,30 @@ describe('feedDown and nothingSince (S29)', () => {
   it('gives each board the limit times the boards watched times 2, waits not counted', () => {
     const min = 60_000;
     const feed = { at, next: null };
-    const readAt = new Date(moment - 40 * min).toISOString();
-    expect(boardQuiet(null, feed, 2, 15, moment)).toBe(true);
-    expect(boardQuiet(readAt, feed, 1, 15, moment)).toBe(true);
-    expect(boardQuiet(readAt, feed, 2, 15, moment)).toBe(false);
-    expect(boardQuiet(readAt, feed, 2, 15, moment + 21 * min)).toBe(true);
+    const b = { readAt: new Date(moment - 40 * min).toISOString() };
+    expect(boardQuiet({ readAt: null }, feed, 2, 15, moment)).toBe(true);
+    expect(boardQuiet(b, feed, 1, 15, moment)).toBe(true);
+    expect(boardQuiet(b, feed, 2, 15, moment)).toBe(false);
+    expect(boardQuiet(b, feed, 2, 15, moment + 21 * min)).toBe(true);
     const next = { board: 'arcade', at: new Date(moment + 60 * min).toISOString() };
-    expect(boardQuiet(readAt, { at, next }, 2, 15, moment + 50 * min)).toBe(false);
+    expect(boardQuiet(b, { at, next }, 2, 15, moment + 50 * min)).toBe(false);
+  });
+  it("leaves the waits kept with a board out, as the board's alert does", () => {
+    const min = 60_000;
+    // Posts 3 hours 10 minutes ago, a 3-hour block since, the feed back on time.
+    const readAt = new Date(moment - 190 * min).toISOString();
+    const feed = { at, next: null };
+    expect(boardQuiet({ readAt }, feed, 2, 15, moment)).toBe(true);
+    const from = new Date(moment - 180 * min).toISOString();
+    const waited = { readAt, at: readAt, waits: [[from, 180 * min]] as [string, number][] };
+    expect(boardQuiet(waited, feed, 2, 15, moment)).toBe(false);
+    expect(boardQuiet(waited, feed, 2, 15, moment + 51 * min)).toBe(true);
+    // Its own announced wait (a page without posts, its retry later) counts too.
+    const own = { readAt, at: from, next: new Date(moment + 60 * min).toISOString() };
+    expect(boardQuiet(own, feed, 2, 15, moment)).toBe(false);
+    // A wait not positive is none.
+    const bad = { readAt, at: readAt, waits: [[from, -1]] as [string, number][] };
+    expect(boardQuiet(bad, feed, 2, 15, moment)).toBe(true);
   });
   it('says the feed waits only during an announced wait longer than the limit', () => {
     const min = 60_000;

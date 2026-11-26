@@ -1,4 +1,4 @@
-import { feedSilentMinutes, localDate, storesInArea, watchedBoards } from '@tora/core';
+import { boardVisits, feedSilentMinutes, localDate, storesInArea, watchedBoards } from '@tora/core';
 import { cachedStores, channelsOf, feedStatus } from '@tora/db';
 import Link from 'next/link';
 import { getTranslations } from 'next-intl/server';
@@ -11,8 +11,15 @@ import { AutoRefresh } from '../stores-nav';
 
 const minutesSince = (at: string) => Math.round((Date.now() - Date.parse(at)) / 60_000);
 /** The boards counted for each board's silence limit, now (watchedBoards). */
-const watchedNow = (watching: string[] | null | undefined, visits: string[]) =>
-  watchedBoards(watching, visits, Date.now());
+const watchedNow = (
+  watching: string[] | null | undefined,
+  boards: Parameters<typeof boardVisits>[0],
+  pushed: { at: string; next: { at: string } | null } | null,
+) => {
+  const now = Date.now();
+  const seen = pushed ? Date.parse(pushed.at) : Number.NaN;
+  return watchedBoards(watching, boardVisits(boards, seen, pushed?.next?.at, now), now);
+};
 
 /**
  * The feed (S25): whether it runs, each board it reads, which boards it should watch, the alerts
@@ -36,7 +43,8 @@ export default async function StoreFeedPage() {
   const boards = Object.entries(feed?.boards ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const watchedCount = watchedNow(
     feed?.watching,
-    boards.map(([, b]) => b.at),
+    boards.map(([, b]) => b),
+    pushed,
   );
   const known = [...new Set([...(feed?.offered ?? []), ...boards.map(([key]) => key)])].sort();
 
@@ -84,7 +92,7 @@ export default async function StoreFeedPage() {
               </thead>
               <tbody>
                 {boards.map(([key, b]) => {
-                  const quiet = boardQuiet(b.readAt, pushed, watchedCount, silentMinutes);
+                  const quiet = boardQuiet(b, pushed, watchedCount, silentMinutes);
                   const watched = feed?.watching?.includes(key);
                   return (
                     <tr key={key} className="border-t">

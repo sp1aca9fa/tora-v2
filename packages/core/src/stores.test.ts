@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { toLocalIso } from './time';
 import {
+  type BoardWaits,
   type NoticePost,
   activeArea,
   burstAuthors,
@@ -33,6 +34,11 @@ import {
   FEED_SILENT_MINUTES,
   boardSilentMinutes,
   watchedBoards,
+  BOARD_WAIT_CAP_MINUTES,
+  KEPT_WAITS,
+  boardSilentMs,
+  boardVisits,
+  boardsAfterPush,
   feedSilentMinutes,
   silentMs,
 } from './stores';
@@ -181,6 +187,183 @@ it('counts no silence during the wait a push announced', () => {
   expect(silentMs(t0 - 50 * min, t0, at(180), t0 + 100 * min)).toBe(50 * min);
   // The server started during the wait: counted from the later of the start and the next visit.
   expect(silentMs(t0 + 60 * min, t0, at(180), t0 + 200 * min)).toBe(20 * min);
+});
+
+it('counts a visit before a long announced wait as recent', () => {
+  const t0 = Date.parse('2026-11-26T12:00:00+09:00');
+  const ago = (h: number) => new Date(t0 - h * 3_600_000).toISOString();
+  // Visited 7 hours ago, 3 of them a kept wait: 4 hours of tracking.
+  expect(watchedBoards(['a'], [ago(0), { at: ago(7), waitedMs: 3 * 3_600_000 }], t0)).toBe(2);
+  // A wait that is not a positive number is none.
+  expect(
+    watchedBoards(
+      null,
+      [
+        { at: ago(7), waitedMs: -5 },
+        { at: ago(7), waitedMs: null },
+      ],
+      t0,
+    ),
+  ).toBe(0);
+  expect(watchedBoards(null, [{ at: null, waitedMs: 3_600_000 }], t0)).toBe(0);
+  // The wait the feed's last push announced counts for every visit (boardVisits).
+  const visits = boardVisits([{ at: ago(7) }, { at: ago(6.5) }], t0 - 2 * 3_600_000, ago(-1), t0);
+  expect(watchedBoards(null, visits, t0)).toBe(2);
+});
+
+describe("a board's kept waits (board-silence-wait)", () => {
+  const min = 60_000;
+  const t0 = Date.parse('2026-11-26T12:00:00+09:00');
+  const iso = (m: number) => toLocalIso(new Date(t0 + m * min));
+  const board = (readAt: number | null, at: number, posts = 0): BoardWaits => ({
+    at: iso(at),
+    readAt: readAt === null ? null : iso(readAt),
+    posts,
+  });
+  // Board `key`'s push at minute m (posts or none), announcing its next visit nextIn later.
+  const push = (
+    boards: Record<string, BoardWaits>,
+    prev: number | null,
+    key: string,
+    m: number,
+    posts: number,
+    nextIn: number,
+  ) =>
+    boardsAfterPush(
+      boards,
+      prev === null ? null : iso(prev),
+      key,
+      { at: iso(m), readAt: posts ? iso(m) : (boards[key]?.readAt ?? null), posts },
+      iso(m + nextIn),
+      t0 + m * min,
+    );
+
+  it('keeps a long wait a page without posts announced, for every board, up to the next push', () => {
+    let boards: Record<string, BoardWaits> = { x: board(0, 0, 3), y: board(-20, -20, 3) };
+    // x's page shows nothing (an access check): the 15-minute step, a few seconds short.
+    boards = push(boards, 0, 'x', 1, 0, 14.9);
+    expect(boards.x?.next).toBe(iso(15.9));
+    // The step is over: every board keeps it.
+    boards = push(boards, 1, 'x', 15.9, 3, 4);
+    expect(boards.y?.waits).toEqual([[iso(1), 14.9 * min]]);
+    // x gave posts: its waits are gone.
+    expect(boards.x).toMatchObject({ waits: [], next: null });
+    // y's silence: 40 minutes since its posts at -20, less the 14.9 kept and the 4 pending.
+    expect(boardSilentMs(boards.y!, t0 + 15.9 * min, iso(19.9), t0 + 20 * min)).toBeCloseTo(
+      (40 - 14.9 - 4) * min,
+    );
+    // Came back sooner than announced: kept only up to the next push.
+    const sooner = push(push({ y: board(0, 0, 3) }, 0, 'y', 1, 0, 60), 1, 'y', 11, 0, 4);
+    expect(sooner.y?.waits).toEqual([[iso(1), 10 * min]]);
+  });
+
+  it('keeps no wait from a page with posts, a short next or an unreadable time', () => {
+    // One tab of seven: its next page in 18 minutes, its page with posts: the round, no wait.
+    const round = push(push({ d: board(0, 0, 3) }, 0, 'a', 1, 5, 18), 1, 'b', 4, 5, 18);
+    expect(round.d?.waits ?? []).toEqual([]);
+    expect(round.a?.next).toBeNull();
+    // A page without posts and its next page in 10 minutes: not longer than KEPT_WAIT_MINUTES.
+    const short = push(push({ d: board(0, 0, 3) }, 0, 'a', 1, 0, 10), 1, 'a', 11, 0, 4);
+    expect(short.d?.waits ?? []).toEqual([]);
+    // No previous push, or its time unreadable.
+    const blocked = push({ d: board(0, 0, 3) }, 0, 'a', 1, 0, 180);
+    expect(push(blocked, null, 'b', 200, 3, 4).d?.waits ?? []).toEqual([]);
+    const unreadable = boardsAfterPush(
+      { d: board(0, 0, 3), a: { ...board(null, 1), next: 'soon' } },
+      iso(1),
+      'b',
+      board(200, 200, 3),
+      iso(204),
+      t0 + 200 * min,
+    );
+    expect(unreadable.d?.waits ?? []).toEqual([]);
+    // A clock gone back: nothing.
+    expect(push(blocked, 1, 'b', -5, 3, 4).d?.waits ?? []).toEqual([]);
+  });
+
+  it("takes a board's own announced wait off its silence while other tabs push", () => {
+    // a's tab: an access check, its retry in 3 hours; b's tab reads on, its next page in 4.
+    let boards = push({ a: board(-10, -10, 3), b: board(-10, -10, 3) }, -10, 'a', 0, 0, 180);
+    for (let m = 3; m <= 99; m += 4) boards = push(boards, m === 3 ? 0 : m - 4, 'b', m, 3, 4);
+    // b's short next does not wipe a's: 110 since its posts, less the 100 waited.
+    expect(boardSilentMs(boards.a!, t0 + 99 * min, iso(103), t0 + 100 * min)).toBe(10 * min);
+    // Past its retry: counted again.
+    expect(boardSilentMs(boards.a!, t0 + 99 * min, iso(103), t0 + 245 * min)).toBe(
+      (255 - 180) * min,
+    );
+    // Back with posts: nothing kept.
+    boards = push(boards, 99, 'a', 181, 3, 4);
+    expect(boards.a).toMatchObject({ waits: [], next: null });
+  });
+
+  it("counts only the waits after the count's start: yesterday's never shorten today", () => {
+    // y's posts yesterday at 22:00; a 30-minute step kept from 22:10; tracking from 08:00 (600
+    // minutes later); a 3-hour block 08:10-11:10 before y is read again; now 11:12.
+    const y: BoardWaits = {
+      ...board(-600, -600, 3),
+      waits: [
+        [iso(-590), 30 * min],
+        [iso(10), 180 * min],
+      ],
+    };
+    expect(boardSilentMs(y, t0 + 190 * min, iso(194), t0 + 192 * min, t0)).toBe(10 * min);
+    // Without a start: since the posts, every wait taken off once.
+    expect(boardSilentMs(y, t0 + 190 * min, iso(194), t0 + 192 * min)).toBe(
+      (792 - 30 - 180 - 2) * min,
+    );
+    // Overlapping waits count once; never below 0.
+    const twice: BoardWaits = {
+      ...y,
+      waits: [
+        [iso(10), 180 * min],
+        [iso(100), 180 * min],
+      ],
+    };
+    expect(boardSilentMs(twice, Number.NaN, null, t0 + 300 * min, t0)).toBe(30 * min);
+    expect(boardSilentMs(twice, t0, iso(400), t0 + 300 * min, t0)).toBe(0);
+    // Waits that are not [time, positive ms] are none.
+    const bad = { ...board(0, 0), waits: [['then', 5 * min], [iso(1), -5], null] } as never;
+    expect(boardSilentMs(bad, Number.NaN, null, t0 + 30 * min)).toBe(30 * min);
+  });
+
+  it('takes at most BOARD_WAIT_CAP_MINUTES of waits off, so a board never giving posts is told', () => {
+    // Posts at 0, then 600 minutes of steps and blocks, all announced.
+    const stuck: BoardWaits = {
+      ...board(0, 0, 3),
+      waits: [
+        [iso(5), 120 * min],
+        [iso(125), 480 * min],
+      ],
+    };
+    expect(BOARD_WAIT_CAP_MINUTES).toBe(480);
+    expect(boardSilentMs(stuck, Number.NaN, null, t0 + 610 * min)).toBe((610 - 480) * min);
+    // The feed's last wait counts within the cap too.
+    expect(boardSilentMs(board(0, 0, 3), t0, iso(600), t0 + 590 * min)).toBe(110 * min);
+    // Under the cap: all of it.
+    expect(boardSilentMs(stuck, Number.NaN, null, t0 + 200 * min)).toBe(5 * min);
+  });
+
+  it("keeps a board's own wait once when another tab's push kept it first", () => {
+    // x's page is empty, its retry in an hour; y's tab pushes 3 minutes later, then x is back.
+    let boards = push({ x: board(-10, -10, 3), y: board(-10, -10, 3) }, -10, 'x', 1, 0, 60);
+    boards = push(boards, 1, 'y', 4, 3, 4);
+    expect(boards.x?.waits).toEqual([[iso(1), 3 * min]]);
+    boards = push(boards, 4, 'x', 61, 0, 4);
+    expect(boards.x?.waits).toEqual([[iso(1), 60 * min]]);
+  });
+
+  it('keeps at most KEPT_WAITS, the oldest dropped', () => {
+    let boards: Record<string, BoardWaits> = { y: board(0, 0, 3) };
+    let prev = 0;
+    for (let i = 0; i < KEPT_WAITS + 5; i++) {
+      boards = push(boards, prev, 'x', prev + 1, 0, 20);
+      prev += 1;
+      boards = push(boards, prev, 'x', prev + 20, 0, 1);
+      prev += 20;
+    }
+    expect(boards.y?.waits).toHaveLength(KEPT_WAITS);
+    expect(boards.y?.waits?.[0]?.[0]).toBe(iso(5 * 21 + 1));
+  });
 });
 
 it('tells hours apart, also past midnight', () => {
