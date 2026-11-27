@@ -6,7 +6,7 @@
 
 ## Rests on
 
-<rules files (`docs/rules/`), requirements.md sections and docs, by heading; don't copy them. Mark each section at doc level 3 (`docs/agents.md`, "Doc levels"; `/ship` section 9) that the work computes from, and any level 2-3 text it rests on that changed since doc review was adopted: they are reviewed before building>
+<rules files (`docs/rules/`), requirements.md sections and docs, by heading; don't copy them. Mark each section at doc level 3 (`docs/agents.md`, "Doc levels"; `/build` section 9) that the work computes from, and any level 2-3 text it rests on that changed since doc review was adopted: they are reviewed before building>
 
 ## Pages touched
 

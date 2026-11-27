@@ -10,11 +10,57 @@ in the private `collectors/` submodule, loaded through `CLAUDE.local.md` when it
 2. The rules file of each concern the task touches (`docs/rules/`, listed in `docs/README.md`):
    the one home of that concern's rules and numbers. `docs/history.md` (every phase's chapter)
    and `docs/decisions.md` are records: read them for why something is so, never to build from.
-3. The private notes' to-do list and `actions.md`, when the private submodule is checked out (the
-   owner may have written answers into it).
+3. The private notes' to-do list and the owner's actions file (below), when the private submodule is
+   checked out. First run `node ops/actions-index.mjs build collectors/ops/actions.md`: it moves
+   what the owner wrote or ticked under an index line into the item, and marks "your reply waits" on
+   every item where the owner wrote last. If it stops with "fix the items first" (a bad item file),
+   fix that file. If it stops with "nothing written" (owner text it cannot place: text under no item
+   line, a reply under an item that is gone, a removed index line), move that text into the item it
+   is about as a `> owner:` line (an item that is gone: its done entry), then delete it between the
+   markers, or put a removed line back; if you cannot tell which item it belongs to, ask the owner
+   before going on. Then read the whole index, and open every item marked "your reply waits" (it
+   holds an owner answer to act on) and the items the work touches.
 
 If a request conflicts with the requirements or a rules file, point out the conflict and ask
 before proceeding. A change to a rule or a number is made in its rules file in the same task.
+
+## The owner's actions file
+
+`collectors/ops/actions.md` (private) is the one place the owner looks for anything to do or
+decide: A. steps to run, B. checks in the app, C. decisions needed (each restated for a
+non-technical reader, with a recommendation), D. comments to know, E. new ideas (each with a
+recommendation: build now, later or drop; the full entry goes in the notes' to-do list), F. work
+log since their last review.
+
+- It is an index: one line per open item (written by `build` between the lines
+  `<!-- actions-index:start ... -->` and `<!-- actions-index:end -->`, the markers), each item in its own
+  file in `collectors/ops/actions/` (header format: the blueprint's `docs/claude-setup.md`, "The
+  owner's files"; the blueprint is the `selfhost-blueprint` repo that `~/.claude/commands` links
+  into, see Agents). The F work log is plain text below the end marker, not items.
+- Update it after every piece of work. A new item is a new file:
+  `node ops/actions-index.mjs new collectors/ops/actions.md <kind> <prefix> "<title>"` (kind and prefix: `step` A, `check` B,
+  `decision` C, `comment` D, `idea` E). The tool gives the next free id and prints the file's path;
+  write the item's text in that file in place of `<the item>`. A change is made in the item's file;
+  an answer to the owner is a line starting `Claude (<date>):` in the item. Then `build`, and before
+  committing `node ops/actions-index.mjs check collectors/ops/actions.md` (a test in `packages/db`
+  runs it too): it fails on a stale index, a bad header, an item over 40 lines or an index over 200
+  (limits as set in `ops/actions-index.mjs`). Never edit between the markers yourself, except to
+  clear what a stopped `build` names (step 3; the owner may write there; `build` moves it into the
+  item). Detail an item cannot hold goes in `actions/detail/<id>.md` (not indexed, not capped),
+  linked from the item and never needed to decide.
+- It holds only open items: what the owner marks `[x]` (a ticked step shows `[x]` after `build`,
+  with `status: done` in its header), settled decisions and read comments move to
+  `collectors/ops/actions-done.md` (newest first, dated; the item's file is deleted; the entry
+  starts with the item's id, `A36`, never "step 36", since `new` finds used ids only in the item
+  files, the index and this done file, and an id missing from all three is handed out again); the
+  work log moves there once the owner says they read it. Claude moves them in the session that sees
+  them (after the step 3 `build`, or in the task that acts on the answer), then runs `build`.
+- Each item aims at 5-20 lines (40 is the hard limit `check` enforces) and is enough to decide on
+  alone, without asking and without other docs: the context, every term explained, what happens now
+  and if nothing is done, the options with their risks, the recommendation, exactly what to do or
+  answer (`/build` section 6).
+- Claude's own to-dos and later work go in the notes' to-do list (`collectors/ops/notes.md`), also
+  read every session.
 
 ## Decisions
 
@@ -45,11 +91,11 @@ before proceeding. A change to a rule or a number is made in its rules file in t
 ## Agents
 
 The main session (Opus, high effort) orchestrates: it plans, writes the spec, routes, triages,
-commits and keeps the owner's actions file current. The loop is the shared `/ship`
-(`~/.claude/commands/ship.md`, from the `selfhost-blueprint` repo linked into `~/.claude`): tiers
+commits and keeps the owner's actions file current. The loop is the shared `/build`
+(`~/.claude/commands/build.md`, from the `selfhost-blueprint` repo linked into `~/.claude`): tiers
 0-3 decided by the changed files, Tier 3 handling, which questions may stop the work, how to write
 for the owner, the setup review, doc review. Read it before any Tier 1-3 work, with or without
-`/ship`. Any doc edit, Tier 0 work included, follows its section 9 (doc review): each changed hunk
+`/build`. Any doc edit, Tier 0 work included, follows its section 9 (doc review): each changed hunk
 gets a doc level 0-3 by its content, and a hunk at level 1-3 is reviewed when that section says ("When");
 a level 3 section a spec computes from is reviewed before building even
 when older (its catch-up task goes first). This project's profile is `docs/agents.md`: risk class,
@@ -63,7 +109,7 @@ since an agent re-reads everything cold. Subagents cannot start subagents.
 | 0    | docs, notes, comments, wording in `en.json` only, tests only, config with no behavior change    | none; CHECKS only (a doc hunk at doc level 1-3: its doc review) |
 | 1    | code outside trust territory (product code, dev tooling, ops scripts that write no stored data) | `code-reviewer-light`; `ux-reviewer` if visible                 |
 | 2    | a file on the trust-territory paths (listed in `docs/agents.md`)                                | `code-reviewer`; `ux-reviewer` if visible                       |
-| 3    | Tier 2 the normal loop cannot verify (`/ship` section 1 triggers)                               | plan review, then normal and adversarial review, `triage`       |
+| 3    | Tier 2 the normal loop cannot verify (`/build` section 1 triggers)                              | plan review, then normal and adversarial review, `triage`       |
 
 Project specifics: visible changes sync the test copy and crawl the changed pages
 (`--views phone,wide,half,full,dark`); reviewer ideas for the reviewed pages are built, ideas about other

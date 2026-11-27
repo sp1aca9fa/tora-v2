@@ -54,14 +54,14 @@ Paths (a changed file here makes the change Tier 2; a test or Markdown file unde
 
 ## Owner decides
 
-A closed list, with the items `/ship` section 4 always adds (pushing or deploying; a new dependency, service or cost; publishing; an irreversible action on real data; a conflict with the requirements); anything else the orchestrator decides and reports. What a price, signal or alert
+A closed list, with the items `/build` section 4 always adds (pushing or deploying; a new dependency, service or cost; publishing; an irreversible action on real data; a conflict with the requirements); anything else the orchestrator decides and reports. What a price, signal or alert
 means; direction (what a phase covers, new features); production data changes (give the command,
 never run it).
 
 ## Doc levels
 
-Doc review (`/ship` section 9) levels each changed doc hunk by its content (0 to 3); this section
-only raises a level. Adopted by the commit in which `CLAUDE.md` points to `/ship` section 9, which also adds this section (`9943c31`, 2026-11-25): text from before
+Doc review (`/build` section 9) levels each changed doc hunk by its content (0 to 3); this section
+only raises a level. Adopted by the commit in which `CLAUDE.md` points to `/build` section 9, which also adds this section (`9943c31`, 2026-11-25): text from before
 that commit is reviewed once, doc by doc (catch-up).
 
 - Docs (public): `CLAUDE.md`, `README.md`, `requirements.md`, `docs/`, `.env.example`,
@@ -70,7 +70,7 @@ that commit is reviewed once, doc by doc (catch-up).
 - Docs (private submodule): `collectors/README.md`, `collectors/ops/claude-rules.md`,
   `collectors/ops/home-server.md`, and `collectors/ops/notes.md` without its to-do list and its
   findings (a source's quirk or a setup fact a builder relies on first moves out of them, into
-  the notes' other sections or a rules file, where it is leveled by its content, as `/ship`
+  the notes' other sections or a rules file, where it is leveled by its content, as `/build`
   section 9 says for level 0). Private docs are diffed in the submodule (`git -C collectors diff`, plus untracked files) and reviewed
   before the owner pushes it; their `doc-reviews.csv` row carries the submodule's commit.
 - Message files: their top-level keys are their sections. A change to any of the three files
@@ -78,23 +78,24 @@ that commit is reviewed once, doc by doc (catch-up).
   scope lists the key names. A text takes the code's numbers by name (`docs/languages.md`,
   "Numbers in a text"), so most texts are help text at level 1; a text that defines a rule or
   types a number is leveled by its content. For the catch-up, parts are groups of whole top-level
-  keys in file order, of the size `/ship` section 9 sets, counting the words of those keys in all
+  keys in file order, of the size `/build` section 9 sets, counting the words of those keys in all
   three files.
 - Excluded: `LICENSE.md`; `docs/history.md` (a record of each phase, nothing is built from it);
   generated files (`collectors-public/catalog/data/`, drizzle's migration output); the S36
   chapter of `requirements.md` ("S36: Wishlist") until the Wishlist has its rules file, then that
   file comes in at its levels.
 - `docs/decisions.md` is the decisions log: an entry added after adoption is at least level 2 and
-  no past entry is edited (`/ship` section 9). Entries added before the adoption commit are
+  no past entry is edited (`/build` section 9). Entries added before the adoption commit are
   records and are not caught up, except the entry of 2026-11-24 "The log moved here from the
   requirements" (which entry replaced which), since builders read it for what holds now.
-- Level 0 kinds, never reviewed as docs: `collectors/ops/actions.md` and `actions-done.md` (they
-  keep `Mode: actions`), the notes' to-do list and findings, `assumptions.md`,
+- Level 0 kinds, never reviewed as docs: `collectors/ops/actions.md`, its item files in
+  `collectors/ops/actions/` (with `detail/` and `_config.json`) and `actions-done.md` (they keep
+  `Mode: actions`), the notes' to-do list and findings, `assumptions.md`,
   `doc-code-differences.md`, the plan, proposal, replay, rehearsal, sample and record files in
   `collectors/ops/`, the ledgers, `collectors/ops/doc-sort/`, the drill folders and run folders.
 - Floor: 1 for every hunk, wording-only hunks included, in `CLAUDE.md`, this profile,
   `requirements.md` outside the Status table, and `collectors/ops/claude-rules.md`. On the other
-  doc paths outside `docs/rules/`, a wording-only hunk stays level 0, recorded as `/ship` section
+  doc paths outside `docs/rules/`, a wording-only hunk stays level 0, recorded as `/build` section
   9 says.
 - Paths that raise: every hunk in `docs/rules/`, wording-only hunks included, is at least 2, and
   3 in a section that states a number, a window, a limit or an order of steps, or in a "Numbers"
@@ -146,7 +147,7 @@ that commit is reviewed once, doc by doc (catch-up).
 Confirmed by the owner 2026-11-04.
 
 - 2026-10-29: reviewer findings: fix what is right, take the recommended option on "ask"
-  findings, skip what is wrong; ideas for the reviewed pages are built, others go to the notes' to-do list. (An ask on the "Owner decides" list, or on `/ship` section 4's always-list, still goes to the actions file: `/ship` section 5 step 7.)
+  findings, skip what is wrong; ideas for the reviewed pages are built, others go to the notes' to-do list. (An ask on the "Owner decides" list, or on `/build` section 4's always-list, still goes to the actions file: `/build` section 5 step 7.)
 
 ## Texts and time
 
@@ -195,15 +196,15 @@ is at high: on 4 past changes with known bugs, high caught 11 of 12 and medium 9
 - Tier 0: none, apart from doc review (below). Tier 1: code-reviewer-light (+ ux-reviewer if visible). Tier 2: code-reviewer
   (+ ux-reviewer if visible). Tier 3: code-reviewer on the plan, then code-reviewer normal and
   adversarial, triage.
-- A recoverable one-off (`/ship` section 2, recoverable route): Tier 2 with a plan review, a normal
+- A recoverable one-off (`/build` section 2, recoverable route): Tier 2 with a plan review, a normal
   review, and one narrow pass in adversarial mode.
 - Owner's actions file: code-reviewer-light with `Mode: actions`, once per task, when items with
   commands changed.
-- Docs, in any tier (`/ship` section 9; "Doc levels" above): level 1 `doc-reviewer-consistency`;
+- Docs, in any tier (`/build` section 9; "Doc levels" above): level 1 `doc-reviewer-consistency`;
   level 2 adds `doc-reviewer-clarity`; level 3 is `doc-reviewer-consistency`,
-  `doc-reviewer-source`, `doc-reviewer-examples` and `doc-reviewer-adversarial` (no `doc-reviewer-clarity`, as in `/ship` section 9's table; the catch-up adds it: `collectors/ops/doc-drill-2026-11-25.md`, "What follows from it"); `triage` with
+  `doc-reviewer-source`, `doc-reviewer-examples` and `doc-reviewer-adversarial` (no `doc-reviewer-clarity`, as in `/build` section 9's table; the catch-up adds it: `collectors/ops/doc-drill-2026-11-25.md`, "What follows from it"); `triage` with
   `Mode: docs` when the batch holds two or more reviewers, code reviewers included (one run for
-  the batch; `/ship` sections 5 and 9).
+  the batch; `/build` sections 5 and 9).
 - Page crawler for screenshots: `pnpm crawl --views phone,wide,half,full,dark --shots <dir>` on the test
   copy (sync it first).
 
@@ -214,7 +215,7 @@ is at high: on 4 past changes with known bugs, high caught 11 of 12 and medium 9
 - Ledgers: `collectors/ops/agent-ledger.csv` (per reviewer run), `collectors/ops/run-ledger.csv`
   (per task, from 2026-11-03), `collectors/ops/doc-reviews.csv` (per doc reviewed, from
   2026-11-25).
-- Owner's actions: `collectors/ops/actions.md` (done items in `actions-done.md`).
+- Owner's actions: `collectors/ops/actions.md`, an index of the items in `collectors/ops/actions/`, built by `ops/actions-index.mjs` (done items in `actions-done.md`).
 
 ## Setup changes
 

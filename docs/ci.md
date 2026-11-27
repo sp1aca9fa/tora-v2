@@ -31,7 +31,7 @@ Co-Authored-By: ...
 ```
 
 - A commit's floor is the lowest tier its files allow (`floorOf` in `ops/process-check.mjs`, patterns in `ops/process-check.json`): 2 when a file is on the Paths list in `docs/agents.md` and is not a test or Markdown file, 0 when every file is a doc, a test or a submodule bump, else 1. Each commit with floor 1 or more needs `Ship-Task` and a `Ship-Tier` at or above its floor. A
-  lower claim needs `Ship-Tier-Why: <reason>`. Floor 0 commits need no trailers, but any they carry are checked; the loop still gives a doc-only task `Ship-Task`, `Ship-Tier: 0`, `Doc-Level` and `Doc-Reviews` (`/ship` section 9).
+  lower claim needs `Ship-Tier-Why: <reason>`. Floor 0 commits need no trailers, but any they carry are checked; the loop still gives a doc-only task `Ship-Task`, `Ship-Tier: 0`, `Doc-Level` and `Doc-Reviews` (`/build` section 9).
 - A task's last commit in the push lists every reviewer its highest tier requires. Chunk commits
   omit `Ship-Reviews`.
 - The slug must match `^[a-z0-9-]+$` and is public once pushed, so it follows the same no-private-names
