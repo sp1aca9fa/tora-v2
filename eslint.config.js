@@ -34,4 +34,11 @@ export default defineConfig([
       '@typescript-eslint/no-non-null-assertion': 'off',
     },
   },
+  {
+    // The actions index tool, shared byte for byte like the process check (the blueprint's
+    // templates/ops/); after the general rules, so its unused loop variable is not flagged.
+    files: ['ops/actions-index*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly' } },
+    rules: { '@typescript-eslint/no-unused-vars': 'off' },
+  },
 ]);
