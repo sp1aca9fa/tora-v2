@@ -4,6 +4,14 @@
       "Read(./.env.turso)",
       "Edit(./.claude/**)",
       "Write(./.claude/**)"
+    ],
+    "allow": [
+      "Edit(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md)",
+      "Write(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md)",
+      "Edit(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md)",
+      "Write(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md)",
+      "Edit(~/code/sp1aca9fa/selfhost-blueprint/private/actions/**)",
+      "Write(~/code/sp1aca9fa/selfhost-blueprint/private/actions/**)"
     ]
   },
   "hooks": {
@@ -48,7 +56,10 @@
       "allowWrite": [
         "~/.cache",
         "~/.local/share/pnpm",
-        "~/.npm"
+        "~/.npm",
+        "~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md",
+        "~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md",
+        "~/code/sp1aca9fa/selfhost-blueprint/private/actions"
       ]
     }
   }
