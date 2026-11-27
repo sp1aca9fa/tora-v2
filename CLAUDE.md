@@ -36,7 +36,9 @@ log since their last review.
   `<!-- actions-index:start ... -->` and `<!-- actions-index:end -->`, the markers), each item in its own
   file in `collectors/ops/actions/` (header format: the blueprint's `docs/claude-setup.md`, "The
   owner's files"; the blueprint is the `selfhost-blueprint` repo that `~/.claude/commands` links
-  into, see Agents). The F work log is plain text below the end marker, not items.
+  into, see Agents). The F work log is plain text, not items, in
+  `collectors/ops/actions-log.md`, linked from section F below the end marker (the index's 200-line
+  limit counts every line of the file); new entries go there.
 - Update it after every piece of work. A new item is a new file:
   `node ops/actions-index.mjs new collectors/ops/actions.md <kind> <prefix> "<title>"` (kind and prefix: `step` A, `check` B,
   `decision` C, `comment` D, `idea` E). The tool gives the next free id and prints the file's path;

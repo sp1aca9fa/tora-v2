@@ -90,8 +90,8 @@ that commit is reviewed once, doc by doc (catch-up).
   requirements" (which entry replaced which), since builders read it for what holds now.
 - Level 0 kinds, never reviewed as docs: `collectors/ops/actions.md`, its item files in
   `collectors/ops/actions/` (with `detail/` and `_config.json`) and `actions-done.md` (they keep
-  `Mode: actions`), the notes' to-do list and findings, `assumptions.md`,
-  `doc-code-differences.md`, the plan, proposal, replay, rehearsal, sample and record files in
+  `Mode: actions`), the work log `collectors/ops/actions-log.md`, the notes' to-do list and
+  findings, `assumptions.md`, `doc-code-differences.md`, the plan, proposal, replay, rehearsal, sample and record files in
   `collectors/ops/`, the ledgers, `collectors/ops/doc-sort/`, the drill folders and run folders.
 - Floor: 1 for every hunk, wording-only hunks included, in `CLAUDE.md`, this profile,
   `requirements.md` outside the Status table, and `collectors/ops/claude-rules.md`. On the other
@@ -215,7 +215,7 @@ is at high: on 4 past changes with known bugs, high caught 11 of 12 and medium 9
 - Ledgers: `collectors/ops/agent-ledger.csv` (per reviewer run), `collectors/ops/run-ledger.csv`
   (per task, from 2026-11-03), `collectors/ops/doc-reviews.csv` (per doc reviewed, from
   2026-11-25).
-- Owner's actions: `collectors/ops/actions.md`, an index of the items in `collectors/ops/actions/`, built by `ops/actions-index.mjs` (done items in `actions-done.md`).
+- Owner's actions: `collectors/ops/actions.md`, an index of the items in `collectors/ops/actions/`, built by `ops/actions-index.mjs` (done items in `actions-done.md`; the work log in `actions-log.md`, linked from section F).
 
 ## Setup changes
 
