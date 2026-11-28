@@ -24,7 +24,7 @@ git clone https://github.com/<you>/tora-v2.git
 cd tora-v2
 corepack enable               # Node 25 and later: npm install -g corepack first
 pnpm install
-cp .env.example .env
+cp env.example .env
 openssl rand -base64 32       # put it in .env as AUTH_SECRET
 
 pnpm db:migrate               # creates ./data/local.db

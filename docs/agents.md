@@ -64,7 +64,7 @@ Doc review (`/build` section 9) levels each changed doc hunk by its content (0 t
 only raises a level. Adopted by the commit in which `CLAUDE.md` points to `/build` section 9, which also adds this section (`9943c31`, 2026-11-25): text from before
 that commit is reviewed once, doc by doc (catch-up).
 
-- Docs (public): `CLAUDE.md`, `README.md`, `requirements.md`, `docs/`, `.env.example`,
+- Docs (public): `CLAUDE.md`, `README.md`, `requirements.md`, `docs/`, `env.example`,
   `collectors-public/template/README.md`, and the message files `apps/web/messages/en.json`,
   `ja.json` and `es.json`.
 - Docs (private submodule): `collectors/README.md`, `collectors/ops/claude-rules.md`,

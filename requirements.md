@@ -126,7 +126,7 @@ ops/, scripts/           The home server's scripts and the schedule, CI checks, 
 
 - The public repo must install, build, test and run **without** the private submodule (its plug-ins are simply not loaded; the collect runs the public ones).
 - No scraping code, tokens, endpoints or fixtures from private sources in the public repo.
-- Secrets/config in `.env` (gitignored), with `.env.example`.
+- Secrets/config in `.env` (gitignored), with `env.example`.
 - Built into Tora, usable anywhere (user, 2026-10-19): what is specific to a country, a shop, a site or a market is a plug-in (collectors, purchase importers, rate sources, set card sources, pull rate sources, store directories, feeds...), and Tora's core stays general; a plug-in kind is documented (docs/) so others can write their own, without the private reading code.
 
 ## 5. Data model

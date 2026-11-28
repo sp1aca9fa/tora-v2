@@ -42,7 +42,7 @@ Requires Node 22+ (24 LTS recommended) and pnpm via corepack (Node 25 and later 
 ```bash
 corepack enable
 pnpm install
-cp .env.example .env
+cp env.example .env
 openssl rand -base64 32       # put it in .env as AUTH_SECRET
 pnpm db:migrate               # creates ./data/local.db
 pnpm db:seed                  # catalog + a demo admin with sample data (a local test database only, never one a server serves)
