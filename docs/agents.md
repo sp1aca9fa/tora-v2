@@ -34,7 +34,9 @@ self-update and server scripts.
 Paths (a changed file here makes the change Tier 2; a test or Markdown file under them stays Tier 0, as `CLAUDE.md`'s Tier 0 row ("tests only") and `ops/process-check.json` (`tier0`) have it):
 
 - `packages/core/`, `packages/db/`, `packages/auth/`, `packages/collector-sdk/`, `packages/mcp/`
-- `collectors-public/src/`, `collectors/` code (not `collectors/ops/`)
+- `collectors-public/src/`, and in the private submodule `collectors/src/`, `collectors/scripts/`,
+  `collectors/userscripts/`, `collectors/package.json`, `collectors/tsconfig.json` (not `collectors/ops/`; any other
+  submodule file is floor 1, its notes by kind floor 0: `docs/ci.md`)
 - `apps/web/src/lib/` and every `actions.ts`, `*-actions.ts` or route under `apps/web/src/app/`
 - a new `page.tsx` under `apps/web/src/app/` (a change to an existing page is not Tier 2 by path)
 - `ops/update-server.sh`, `ops/ci-status.sh`, `ops/env-value.sh`, `ops/systemd/`,
@@ -215,6 +217,13 @@ is at high: on 4 past changes with known bugs, high caught 11 of 12 and medium 9
 - Ledgers: `collectors/ops/agent-ledger.csv` (per reviewer run), `collectors/ops/run-ledger.csv`
   (per task, from 2026-11-03), `collectors/ops/doc-reviews.csv` (per doc reviewed, from
   2026-11-25).
+- Build records: `collectors/builds/<date>-<slug>.md` (one per Tier 1-3 or doc-only task; format: the blueprint's
+  `docs/claude-setup.md`, "The owner's files").
+- Claude's to-do list: `collectors/ops/notes.md`, "To do and checks pending". Each row starts with
+  its id, `TD<n>` (a new row takes the highest id ever used + 1, rows removed included, so an id is
+  never reused; it goes at the top); a task started from a row carries
+  that id in `Ship-From:`. An id there names this project's actions or to-do list; a task started
+  from a shared-setup item uses `request <date>`, and its build record's Why line names the item.
 - Owner's actions: `collectors/ops/actions.md`, an index of the items in `collectors/ops/actions/`, built by `ops/actions-index.mjs` (done items in `actions-done.md`; the work log in `actions-log.md`, linked from section F).
 
 ## Setup changes
@@ -229,3 +238,4 @@ is at high: on 4 past changes with known bugs, high caught 11 of 12 and medium 9
 - 2026-11-07: by the owner, review measures run only when the setup changes, not per setup review: a reviewer's text, model or effort, or a new model version, which `setup-view.mjs` now reports. No review step changed.
 - 2026-11-11: by the owner, edits to the shared setup are checked by what they change: any edit to `/ship` or a shared agent is Tier 3; review measures rerun only for what code reviewers get; a loop edit that could let more through gets a back-check on past tasks. Shared-setup items for the owner now live in the blueprint's `private/global-actions.md`. This project's own reviews are unchanged.
 - 2026-11-25: doc review adopted (`/ship` section 9), by the owner's plan of 2026-11-24, after the docs were sorted so that each rule has one home (`docs/rules/`): "Doc levels" and "Doc review focus" added, the six doc reviewers in the table at class B's rows (`doc-reviewer-consistency` at high, as the code reviewer), `doc-reviews.csv` started. The Wishlist's chapter stays out until it has its rules file. Code review steps are unchanged, except that a batch holding a doc reviewer gets one triage for all (`/ship` section 5 step 6).
+- 2026-11-30: the process check reads the files inside a submodule bump (global A39, blueprint W27 and W51): the private submodule's code paths joined the Paths list with their prefix, its notes are Tier 0 by kind in `ops/process-check.json`, and `notFetched` lets a bump pass only in CI, where the submodule cannot be fetched. Specs gain a `Trigger:` line, commits `Ship-From:`, the notes' to-do rows an id (`TD<n>`), and each task a build record.

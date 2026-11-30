@@ -21,7 +21,8 @@ It catches a forgotten review, not a false claim. A red run means "review the op
 effect on the server: `ops/ci-status.sh` drops that job by its exact name, and its tests are outside
 `pnpm test`.
 
-Trailers go in the last paragraph of the commit message, before the attribution:
+Trailers go in the trailer paragraph: the last paragraph of the commit message, with the attribution
+(`Co-Authored-By`) as its last line and no blank line inside it:
 
 ```
 Ship-Task: add-export
@@ -30,13 +31,21 @@ Ship-Reviews: code-reviewer
 Co-Authored-By: ...
 ```
 
-- A commit's floor is the lowest tier its files allow (`floorOf` in `ops/process-check.mjs`, patterns in `ops/process-check.json`): 2 when a file is on the Paths list in `docs/agents.md` and is not a test or Markdown file, 0 when every file is a doc, a test or a submodule bump, else 1. Each commit with floor 1 or more needs `Ship-Task` and a `Ship-Tier` at or above its floor. A
+- A commit's floor is the highest of its files' floors (`floorOf` in `ops/process-check.mjs`, patterns in `ops/process-check.json`): 2 when a file is on the Paths list in `docs/agents.md` and is not a test or Markdown file, 0 when every file matches a `tier0` pattern in the config (docs and other Markdown files, tests, and the private submodule's ledgers, `process-reviewed.txt`, action items and drills), else 1: any other file, in the submodule too (`collectors/ops/` scripts, `collectors/test/fixtures/`), is floor 1. A submodule bump counts the files it changed inside, each with its path (`collectors/src/x.ts`); in CI, where `collectors/` cannot be fetched, a bump passes with a notice and needs no trailers for the submodule's files (`notFetched` in the config), so run the check by hand before the owner pushes; by hand a submodule not checked out fails. Each commit with floor 1 or more needs `Ship-Task` and a `Ship-Tier` at or above its floor. A
   lower claim needs `Ship-Tier-Why: <reason>`. Floor 0 commits need no trailers, but any they carry are checked; the loop still gives a doc-only task `Ship-Task`, `Ship-Tier: 0`, `Doc-Level` and `Doc-Reviews` (`/build` section 9).
 - A task's last commit in the push lists every reviewer its highest tier requires. Chunk commits
   omit `Ship-Reviews`.
 - The slug must match `^[a-z0-9-]+$` and is public once pushed, so it follows the same no-private-names
   rule as a commit subject.
 - An owner commit that skips the loop says `Ship-Owner: <why>`, which passes with a notice.
+- `Ship-From` is optional, one value per commit; when present it names what started the task: an id
+  from this project's actions file or to-do list (`C41`, `TD12`), `request YYYY-MM-DD` (the owner's
+  words, the day they gave them) or `escape <slug>` (a fix for what an earlier task let through, that
+  task's slug). Never a shared-setup (global) item's id, which can clash with this project's: use
+  `request YYYY-MM-DD`. The check accepts
+  `^([A-Z]{1,2}-?[0-9]+|request [0-9]{4}-[0-9]{2}-[0-9]{2}|escape [a-z0-9-]+)$`; anything else fails.
+- Any line starting `Ship-` or `Doc-`, letters and dashes, and a colon, outside the trailer
+  paragraph fails at any floor, owner commits included, prose lines too: indent such a line.
 
 To fix a red run: run the missing review, then commit under the same `Ship-Task` with
 `Ship-Reviews` (with `--allow-empty` if there is nothing to fix). No history rewrite: the next push

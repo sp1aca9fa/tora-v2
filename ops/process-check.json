@@ -6,6 +6,11 @@
     "packages/collector-sdk/",
     "packages/mcp/",
     "collectors-public/src/",
+    "collectors/src/",
+    "collectors/scripts/",
+    "collectors/userscripts/",
+    "collectors/package.json",
+    "collectors/tsconfig.json",
     "apps/web/src/lib/",
     "apps/web/src/app/**/actions.ts",
     "apps/web/src/app/**/*-actions.ts",
@@ -21,7 +26,15 @@
     "ops/process-check.json"
   ],
   "tier2New": ["apps/web/src/app/**/page.tsx"],
-  "tier0": ["docs/", "**/*.md", "**/*.test.*"],
+  "tier0": [
+    "docs/",
+    "**/*.md",
+    "**/*.test.*",
+    "collectors/ops/*.csv",
+    "collectors/ops/process-reviewed.txt",
+    "collectors/ops/actions/",
+    "collectors/ops/drills/"
+  ],
   "reviews": {
     "0": [],
     "1": ["code-reviewer-light"],
@@ -38,9 +51,15 @@
         "packages/mcp/"
       ]
     },
-    "`collectors-public/src/`, `collectors/` code (not `collectors/ops/`)": {
-      "patterns": ["collectors-public/src/"],
-      "reason": "collectors/ is a submodule CI does not check out: a bump shows only as a gitlink."
+    "`collectors-public/src/`, and in the private submodule `collectors/src/`, `collectors/scripts/`, `collectors/userscripts/`, `collectors/package.json`, `collectors/tsconfig.json` (not `collectors/ops/`; any other submodule file is floor 1, its notes by kind floor 0: `docs/ci.md`)": {
+      "patterns": [
+        "collectors-public/src/",
+        "collectors/src/",
+        "collectors/scripts/",
+        "collectors/userscripts/",
+        "collectors/package.json",
+        "collectors/tsconfig.json"
+      ]
     },
     "`apps/web/src/lib/` and every `actions.ts`, `*-actions.ts` or route under `apps/web/src/app/`": {
       "patterns": [
@@ -66,5 +85,8 @@
     "`.github/workflows/`, `ops/process-check.mjs`, `ops/process-check.json`": {
       "patterns": [".github/workflows/", "ops/process-check.mjs", "ops/process-check.json"]
     }
+  },
+  "notFetched": {
+    "collectors": "The private submodule: CI has no access to its repo, so its files are judged by hand where it is checked out."
   }
 }
