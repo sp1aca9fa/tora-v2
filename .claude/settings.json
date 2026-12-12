@@ -101,9 +101,8 @@
     },
     "filesystem": {
       "allowWrite": [
-        "~/.cache",
-        "~/.local/share/pnpm",
-        "~/.npm",
+        "~/.cache/claude-session",
+        "~/.cache/claude-go",
         "~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md",
         "~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md",
         "~/code/sp1aca9fa/selfhost-blueprint/private/actions"

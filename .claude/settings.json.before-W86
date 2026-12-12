@@ -1,0 +1,113 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env.turso)",
+      "Edit(./.claude/**)",
+      "Write(./.claude/**)",
+      "Bash(git push:*)",
+      "Bash(gh api:*)",
+      "Bash(gh repo:*)",
+      "Bash(gh release:*)",
+      "Bash(gh gist:*)",
+      "Bash(gh secret:*)",
+      "Bash(gh variable:*)",
+      "Bash(gh alias:*)",
+      "Bash(gh auth:*)",
+      "Bash(gh extension:*)",
+      "Bash(gh ssh-key:*)",
+      "Bash(gh gpg-key:*)",
+      "Bash(gh label:*)",
+      "Bash(gh cache:*)",
+      "Bash(gh issue:*)",
+      "Bash(gh workflow:*)",
+      "Bash(gh pr:*)",
+      "Bash(gh codespace:*)",
+      "Bash(gh org:*)",
+      "Bash(gh project:*)",
+      "Bash(gh ruleset:*)",
+      "Bash(gh attestation:*)",
+      "Bash(gh agent-task:*)",
+      "Bash(gh config:*)",
+      "Bash(gh skill:*)",
+      "Bash(gh skills:*)",
+      "Bash(gh copilot:*)",
+      "Bash(gh preview:*)",
+      "Bash(gh co:*)",
+      "Bash(gh cs:*)",
+      "Bash(gh ext:*)",
+      "Bash(gh extensions:*)",
+      "Bash(gh rs:*)",
+      "Bash(gh at:*)",
+      "Bash(gh search:*)",
+      "Bash(gh status:*)",
+      "Bash(gh run cancel:*)",
+      "Bash(gh run delete:*)",
+      "Bash(gh run rerun:*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(~/.ssh/**)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/id_rsa*)",
+      "Read(**/id_ed25519*)",
+      "Read(**/id_ecdsa*)"
+    ],
+    "allow": [
+      "Edit(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md)",
+      "Write(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md)",
+      "Edit(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md)",
+      "Write(~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md)",
+      "Edit(~/code/sp1aca9fa/selfhost-blueprint/private/actions/**)",
+      "Write(~/code/sp1aca9fa/selfhost-blueprint/private/actions/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/no-turso.py\""
+          }
+        ]
+      }
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "pnpm --filter @tora/web dev *",
+      "pnpm crawl *",
+      "pnpm --filter @tora/web build",
+      "pnpm --filter @tora/web start *",
+      "pnpm perf *"
+    ],
+    "network": {
+      "allowedDomains": [
+        "registry.npmjs.org",
+        "github.com",
+        "*.github.com",
+        "*.githubusercontent.com"
+      ],
+      "deniedDomains": [
+        "turso.io",
+        "*.turso.io",
+        "turso.tech",
+        "*.turso.tech"
+      ]
+    },
+    "filesystem": {
+      "allowWrite": [
+        "~/.cache",
+        "~/.local/share/pnpm",
+        "~/.npm",
+        "~/code/sp1aca9fa/selfhost-blueprint/private/global-actions.md",
+        "~/code/sp1aca9fa/selfhost-blueprint/private/global-actions-done.md",
+        "~/code/sp1aca9fa/selfhost-blueprint/private/actions"
+      ]
+    }
+  }
+}
