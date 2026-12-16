@@ -13,6 +13,8 @@ collectors-public/catalog/data/
 # Shared tools copied byte for byte from the blueprint (templates/ops/)
 ops/actions-index.mjs
 ops/actions-index.test.mjs
+ops/actions-ingest.mjs
+ops/actions-ingest.test.mjs
 
 # Official license text, kept verbatim
 LICENSE.md
