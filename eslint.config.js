@@ -45,6 +45,7 @@ export default defineConfig([
         setTimeout: 'readonly',
         Buffer: 'readonly',
         TextDecoder: 'readonly',
+        URL: 'readonly',
       },
     },
     rules: { '@typescript-eslint/no-unused-vars': 'off' },
