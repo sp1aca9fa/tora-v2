@@ -835,22 +835,33 @@ export const linkUrl = (base: string | null, href: string | null) =>
 
 /** Lines of a run's log that are only noise for a person (pnpm's wrapper, progress bars). */
 const LOG_NOISE =
-  /^(\$ |\[ELIFECYCLE\]|Error: ERR_PNPM|\s*[×│]|\[[█░]|Database: |collect failed \(exit|backup failed \(exit|alerts failed)/;
+  /^(\$ |\[ELIFECYCLE\]|Error: ERR_PNPM|\s*[×│]|\[[█░]|Database: |collect failed \(exit|backup failed \(exit|alerts failed|\(node:\d+\) ExperimentalWarning: |\(Use `node --trace-warnings)/;
+
+/** The line scripts/collect-cron.sh writes between the collect's lines and the backup's. */
+const BACKUP_STARTS = '--- backup ---';
 
 /**
- * Why a run stopped, from the collect log (scripts/collect-cron.sh): the last meaningful lines
- * of the run that started last (after its "=== <time>" header). Null when nothing says.
+ * Why a step stopped, from the collect log (scripts/collect-cron.sh): its last meaningful lines in
+ * the run that started last (after its "=== <time>" header). Null when nothing says: a step that
+ * was killed wrote no reason, and the other step's lines are not it.
  */
-export function stoppedReason(log: string): string | null {
+export function stoppedReason(log: string, step: 'collect' | 'backup'): string | null {
   const start = log.lastIndexOf('\n=== ');
-  const lines = (start >= 0 ? log.slice(start + 1) : log)
-    .split('\n')
-    .slice(1)
+  const run = (start >= 0 ? log.slice(start + 1) : log).split('\n').slice(1);
+  const mark = run.indexOf(BACKUP_STARTS);
+  if (step === 'backup' && mark < 0) return null;
+  const lines = (
+    step === 'backup' ? run.slice(mark + 1) : run.slice(0, mark < 0 ? undefined : mark)
+  )
     .map((l) => l.trim())
     .filter((l) => l && !LOG_NOISE.test(l));
   const reason = lines.slice(-2).join(' ');
   return reason ? reason.slice(0, 300) : null;
 }
+
+/** The reason when the log says none. 128 + 9: killed, on a server almost always for lack of memory. */
+export const exitReason = (code: number) =>
+  code === 137 ? 'exit code 137 (killed, probably out of memory)' : `exit code ${code}`;
 
 /** Lines of a self check message; the first 10, then how many more (the link shows them all). */
 const DATA_CHECK_LINES = 10;

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { decryptSecret } from '@tora/auth';
 import { linesNotice, storeNotice, toLocalIso } from '@tora/core';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -32,6 +33,7 @@ import {
   setChannelMention,
   setTelegramBot,
   telegramCode,
+  exitReason,
   stoppedReason,
 } from './alerts';
 import { type Db, createDb } from './client';
@@ -1185,10 +1187,42 @@ it('reads why a run stopped from the collect log, without the pnpm noise', () =>
     'collect failed (exit 1); will retry on the next trigger',
     '',
   ].join('\n');
-  expect(stoppedReason(log)).toBe(
+  expect(stoppedReason(log, 'collect')).toBe(
     'Database is missing migration(s): 0030_signals. Run `pnpm db:migrate` first.',
   );
-  expect(stoppedReason('=== 2026-10-17 ===\n$ tsx x\n')).toBeNull();
+  expect(stoppedReason('=== 2026-10-17 ===\n$ tsx x\n', 'collect')).toBeNull();
+});
+
+it('never gives the collect lines as the reason of a killed backup', () => {
+  // The marker as the schedule writes it.
+  const script = readFileSync(new URL('../../../scripts/collect-cron.sh', import.meta.url), 'utf8');
+  const marker = /^echo "(--- .* ---)" >>"\$LOG"$/m.exec(script)![1]!;
+  const run = (...backup: string[]) =>
+    [
+      '=== 2026-12-25T18:09:03+09:00  ===',
+      'Refused by the shop',
+      'collect failed (exit 1); will retry on the next trigger',
+      marker,
+      '(node:161) ExperimentalWarning: SQLite is an experimental feature and might change at any time',
+      '(Use `node --trace-warnings ...` to show where the warning was created)',
+      ...backup,
+      '[ELIFECYCLE] Command failed with exit code 137.',
+      'backup failed (exit 137); will retry on the next trigger',
+      '',
+    ].join('\n');
+  expect(stoppedReason(run(), 'backup')).toBeNull();
+  expect(stoppedReason(run('Error: the copy failed its check'), 'backup')).toBe(
+    'Error: the copy failed its check',
+  );
+  expect(stoppedReason(run('Error: the copy failed its check'), 'collect')).toBe(
+    'Refused by the shop',
+  );
+  // Its exit code says it was killed, and reaches the alert: `pnpm --filter` would make it 1.
+  expect(exitReason(137)).toBe('exit code 137 (killed, probably out of memory)');
+  expect(exitReason(1)).toBe('exit code 1');
+  expect(script).toMatch(/^\(cd "\$REPO_DIR\/packages\/db" && pnpm --silent backup\) /m);
+  // A log from before the marker: nothing says which step a line is from.
+  expect(stoppedReason('=== 2026-12-25 ===\nvalues: 93 saved\n', 'backup')).toBeNull();
 });
 
 it('runs the morning check once a day from 08:00 on a long-lived server', async () => {

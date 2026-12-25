@@ -1,11 +1,18 @@
 // Backups of the whole database (requirements S6): a dated, compressed SQLite copy on the home PC
 // after the daily collect, and a restore into an empty database. Not exported from the package
 // index: the web app never needs it.
-import { type Client, type InStatement, type ResultSet, createClient } from '@libsql/client';
+import {
+  type Client,
+  type InStatement,
+  type ResultSet,
+  type Row,
+  createClient,
+} from '@libsql/client';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 
@@ -94,8 +101,46 @@ async function count(c: Client, table: string): Promise<number> {
   return Number(rs.rows[0]?.n ?? 0);
 }
 
+/**
+ * The file behind a local client, opened with Node's own SQLite to write the rows, or null for a
+ * hosted database. The libsql client prepares a statement for every row and frees none of them
+ * while the copy runs: about 11 KB a row, which took a million rows past 5 GB (measured
+ * 2026-12-25). Here one statement is prepared per table. The two connections take turns: neither
+ * holds a transaction while the other works. Loaded only here: the collect and the MCP server also
+ * read this module, and Node before 22.13 has no SQLite of its own (null: the client writes the rows).
+ */
+async function openLocalFile(to: Client): Promise<DatabaseSync | null> {
+  if (to.protocol !== 'file') return null;
+  const list = await to.execute('PRAGMA database_list');
+  const file = String(list.rows.find((r) => r.name === 'main')?.file ?? '');
+  if (!file) return null;
+  const { rows } = await to.execute('PRAGMA foreign_keys');
+  const sqlite = await import('node:sqlite').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ERR_UNKNOWN_BUILTIN_MODULE') throw error;
+    console.warn('This Node has no SQLite of its own: copying a large database takes much memory.');
+    return null;
+  });
+  if (!sqlite) return null;
+  return new sqlite.DatabaseSync(file, { enableForeignKeyConstraints: Number(rows[0]?.[0]) === 1 });
+}
+
+/** An empty blob, as a view on a byte: Node's SQLite writes one with no memory behind it as NULL. */
+const EMPTY_BLOB = new Uint8Array(new ArrayBuffer(1), 0, 0);
+
+function sqlValue(v: Row[number] | undefined): SQLInputValue {
+  if (v instanceof ArrayBuffer) return v.byteLength > 0 ? new Uint8Array(v) : EMPTY_BLOB;
+  return (v ?? null) as SQLInputValue;
+}
+
 /** Copies a table's rows in pages, oldest first (a lot before the lots split from it). */
-async function copyRows(from: Client, to: Client, table: string, page = PAGE): Promise<number> {
+async function copyRows(
+  from: Client,
+  to: Client,
+  local: DatabaseSync | null,
+  table: string,
+  page = PAGE,
+): Promise<number> {
+  let prepared: ReturnType<DatabaseSync['prepare']> | undefined;
   let last: number | null = null;
   let copied = 0;
   for (;;) {
@@ -108,12 +153,19 @@ async function copyRows(from: Client, to: Client, table: string, page = PAGE): P
     const columns = rs.columns.slice(1);
     const insert = `INSERT INTO ${quote(table)} (${columns.map(quote).join(', ')})
       VALUES (${columns.map(() => '?').join(', ')})`;
-    const statements: InStatement[] = rs.rows.map((r) => ({
-      sql: insert,
-      args: columns.map((_, i) => r[i + 1] ?? null),
-    }));
     // References are checked at the end of each page, not row by row.
-    await to.batch(['PRAGMA defer_foreign_keys = ON', ...statements], 'write');
+    if (local) {
+      prepared ??= local.prepare(insert);
+      local.exec('BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ON');
+      for (const r of rs.rows) prepared.run(...columns.map((_, i) => sqlValue(r[i + 1])));
+      local.exec('COMMIT');
+    } else {
+      const statements: InStatement[] = rs.rows.map((r) => ({
+        sql: insert,
+        args: columns.map((_, i) => r[i + 1] ?? null),
+      }));
+      await to.batch(['PRAGMA defer_foreign_keys = ON', ...statements], 'write');
+    }
     copied += rs.rows.length;
     last = Number(rs.rows[rs.rows.length - 1]![0]);
     if (rs.rows.length < page) return copied;
@@ -124,15 +176,22 @@ async function copyRows(from: Client, to: Client, table: string, page = PAGE): P
 async function copyDatabase(from: Client, to: Client): Promise<{ tables: number; rows: number }> {
   const { tables, rest } = await schemaOf(from);
   let rows = 0;
-  for (const t of tables) {
-    await to.execute(t.sql);
-    const copied = await copyRows(from, to, t.name, /\bblob\b/i.test(t.sql) ? BLOB_PAGE : PAGE);
-    const expected = await count(from, t.name);
-    const now = await count(to, t.name);
-    if (copied !== expected || now !== expected) {
-      throw new Error(`${t.name}: ${now} of ${expected} rows copied`);
+  const local = await openLocalFile(to);
+  try {
+    for (const t of tables) {
+      await to.execute(t.sql);
+      const page = /\bblob\b/i.test(t.sql) ? BLOB_PAGE : PAGE;
+      const copied = await copyRows(from, to, local, t.name, page);
+      const expected = await count(from, t.name);
+      const now = await count(to, t.name);
+      if (copied !== expected || now !== expected) {
+        throw new Error(`${t.name}: ${now} of ${expected} rows copied`);
+      }
+      rows += copied;
     }
-    rows += copied;
+  } finally {
+    // Also undoes a page an error cut short.
+    local?.close();
   }
   for (const e of rest) await to.execute(e.sql);
   return { tables: tables.length, rows };
@@ -225,6 +284,22 @@ async function checkWrittenDuringCopy(
   }
 }
 
+const WORK = 'tora-backup-';
+/** Well past the longest backup, so one still running keeps its folder. */
+const WORK_KEEP_MS = 6 * 3_600_000;
+
+/** A killed run cannot remove its own folder, which holds the whole database uncompressed. */
+async function removeOldWork(folder: string): Promise<void> {
+  for (const name of await readdir(folder).catch(() => [])) {
+    // The name `mkdtemp` gives: the prefix and six characters.
+    if (!name.startsWith(WORK) || !/^[A-Za-z0-9]{6}$/.test(name.slice(WORK.length))) continue;
+    const old = join(folder, name);
+    const made = await stat(old).catch(() => null);
+    if (!made?.isDirectory() || Date.now() - made.mtimeMs <= WORK_KEEP_MS) continue;
+    await rm(old, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /**
  * Writes a compressed SQLite copy of the database to `file` (the whole file appears at once: a
  * copy cut short never looks complete).
@@ -234,7 +309,8 @@ export async function backupDatabase(
   file: string,
   startedAt = new Date(),
 ): Promise<BackupResult> {
-  const work = await mkdtemp(join(tmpdir(), 'tora-backup-'));
+  await removeOldWork(tmpdir());
+  const work = await mkdtemp(join(tmpdir(), WORK));
   try {
     const copy = join(work, 'tora.db');
     const target = createClient({ url: `file:${copy}` });

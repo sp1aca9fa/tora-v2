@@ -167,6 +167,82 @@ it('fails instead of dropping a row from before the copy whose parent is missing
   expect(await listBackups(dir)).toEqual([]);
 });
 
+it('copies every kind of value as it is, over more than one page', async () => {
+  const live = createClient({ url: `file:${join(dir, 'kinds.db')}`, intMode: 'bigint' });
+  await live.execute('CREATE TABLE kinds (id INTEGER PRIMARY KEY, v)');
+  await live.batch(
+    [
+      `INSERT INTO kinds (v) VALUES (NULL), (1), (9007199254740993), (1.0), (1.5), (''), ('日本 "q"'),
+        ('12'), (x''), (x'00ff'), (zeroblob(300000))`,
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4500)
+        INSERT INTO kinds (v) SELECT 'row ' || i FROM n`,
+    ],
+    'write',
+  );
+  const all = 'SELECT id, typeof(v) AS t, quote(v) AS q FROM kinds ORDER BY id';
+  const file = join(dir, backupName('2026-10-16'));
+  expect((await backupDatabase(live, file)).rows).toBe(4511);
+  const rows = (await live.execute(all)).rows;
+  // A file: past the libsql client, which keeps a statement in memory for every row (D48).
+  const target = createClient({ url: `file:${join(dir, 'kinds-restored.db')}`, intMode: 'bigint' });
+  target.batch = () => Promise.reject(new Error('a row went through the libsql client'));
+  expect((await restoreDatabase(file, target)).rows).toBe(4511);
+  expect((await target.execute(all)).rows).toEqual(rows);
+  // A hosted database: through the client, in batches.
+  const real = createClient({ url: `file:${join(dir, 'kinds-hosted.db')}`, intMode: 'bigint' });
+  let batches = 0;
+  const hosted = new Proxy(real, {
+    get(c, key) {
+      if (key === 'protocol') return 'http';
+      if (key === 'batch') batches++;
+      const value: unknown = Reflect.get(c, key, c);
+      return typeof value === 'function' ? value.bind(c) : value;
+    },
+  });
+  expect((await restoreDatabase(file, hosted)).rows).toBe(4511);
+  expect(batches).toBe(3);
+  expect((await real.execute(all)).rows).toEqual(rows);
+});
+
+it('stops a restore whose rows break a reference, when the target enforces them', async () => {
+  const live = createClient({ url: `file:${join(dir, 'broken.db')}` });
+  await live.execute('PRAGMA foreign_keys = OFF');
+  await live.execute('CREATE TABLE a (id INTEGER PRIMARY KEY)');
+  await live.execute('CREATE TABLE b (id INTEGER PRIMARY KEY, a INTEGER REFERENCES a(id))');
+  await live.execute('INSERT INTO b VALUES (1, 99)');
+  const target = createClient({ url: `file:${join(dir, 'broken-restored.db')}` });
+  await target.execute('PRAGMA foreign_keys = ON');
+  await expect(restoreDatabase(join(dir, 'broken.db'), target)).rejects.toThrow(/FOREIGN KEY/);
+  expect((await target.execute('SELECT count(*) FROM b')).rows[0]![0]).toBe(0);
+});
+
+it('removes the folders killed backups left, and nothing else', async () => {
+  const made = async (name: string, hours: number) => {
+    const at = join(tmpdir(), name);
+    await mkdir(at, { recursive: true });
+    await writeFile(join(at, 'tora.db'), 'x');
+    const when = new Date(Date.now() - hours * 3_600_000);
+    await utimes(at, when, when);
+    return at;
+  };
+  const old = await made('tora-backup-zZold1', 7);
+  const others = [
+    await made('tora-backup-zZnew1', 5),
+    await made('tora-restore-zZold1', 7),
+    await made('tora-backup-kept-zZold1', 7),
+  ];
+  try {
+    await backupDatabase(
+      createClient({ url: `file:${join(dir, 'live.db')}` }),
+      join(dir, backupName('2026-10-16')),
+    );
+    expect(existsSync(old)).toBe(false);
+    for (const o of others) expect(existsSync(join(o, 'tora.db')), o).toBe(true);
+  } finally {
+    for (const o of [old, ...others]) await rm(o, { recursive: true, force: true });
+  }
+});
+
 it('unpacks the latest backup as the analysis copy, only when newer', async () => {
   const backups = join(dir, 'backups');
   const target = join(dir, 'analysis', 'tora.db');

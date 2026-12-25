@@ -33,6 +33,7 @@ import {
   alertServerUpdate,
   checkMissedRuns,
   sendSummaries,
+  exitReason,
   stoppedReason,
 } from '../alerts';
 import { createDb } from '../client';
@@ -99,7 +100,7 @@ if (command === 'after-run') {
     let reason: string | null = null;
     if (values.log) {
       try {
-        reason = stoppedReason(readFileSync(values.log, 'utf8').slice(-200_000));
+        reason = stoppedReason(readFileSync(values.log, 'utf8').slice(-200_000), kind);
       } catch {
         // No log: the exit code only.
       }
@@ -107,7 +108,7 @@ if (command === 'after-run') {
     await recordActivity(db, {
       kind,
       level: 'failed',
-      detail: { exitCode: code, error: reason ?? `exit code ${code}` },
+      detail: { exitCode: code, error: reason ?? exitReason(code) },
       href: '/settings/activity',
     });
   }

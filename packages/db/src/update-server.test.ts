@@ -91,6 +91,8 @@ beforeEach(() => {
   copyFileSync(join(ROOT, 'ops', 'env-value.sh'), join(repo, 'ops', 'env-value.sh'));
   mkdirSync(join(repo, 'scripts'));
   copyFileSync(join(ROOT, 'scripts', 'collect-cron.sh'), join(repo, 'scripts', 'collect-cron.sh'));
+  // collect-cron.sh runs the backup from its package's folder.
+  mkdirSync(join(repo, 'packages', 'db'), { recursive: true });
   writeFileSync(join(repo, 'ops', 'ci-status.sh'), FAKE_CI);
   writeFileSync(join(repo, '.git', 'info', 'exclude'), 'ops/\nscripts/\n.env\n');
   for (const [name, body] of [

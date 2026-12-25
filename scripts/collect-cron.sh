@@ -77,7 +77,10 @@ elif [ "$collect_rc" != 0 ]; then
 fi
 # The day's backup of the whole database (requirements S6), whatever the collect did; one a day.
 backup_rc=0
-pnpm --silent backup >>"$LOG" 2>&1 || backup_rc=$?
+# Read by the alerts (stoppedReason, packages/db/src/alerts.ts): whose lines are whose.
+echo "--- backup ---" >>"$LOG"
+# The package's own script: the root one goes through `pnpm --filter`, which turns exit 137 into 1.
+(cd "$REPO_DIR/packages/db" && pnpm --silent backup) >>"$LOG" 2>&1 || backup_rc=$?
 if [ "$backup_rc" != 0 ]; then
   echo "backup failed (exit $backup_rc); will retry on the next trigger" >>"$LOG"
   ok=0

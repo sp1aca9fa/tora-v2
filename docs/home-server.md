@@ -63,9 +63,9 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-The collect: `tora-collect.service` (`Type=oneshot`, the same `User`, `PATH`, and
+The collect: `tora-collect.service` (`Type=oneshot`, `OOMPolicy=continue`, the same `User`, `PATH`, and
 `ExecStart=/home/<user>/code/tora-v2/scripts/collect-cron.sh`) and `tora-collect.timer`
-(`OnCalendar=*-*-* *:05:00`, `Persistent=true`, `[Install]` `WantedBy=timers.target`). `collect-cron.sh` runs the day's collect, backup and alerts from the first check after midnight, again at each later check until they succeed, and a "collect now" from the app on the next check ([Running collectors](running.md); [the rules](rules/collectors.md#when-the-collect-runs)). Before the first check, if the old machine already
+(`OnCalendar=*-*-* *:05:00`, `Persistent=true`, `[Install]` `WantedBy=timers.target`). `collect-cron.sh` runs the day's collect, backup and alerts from the first check after midnight, again at each later check until they succeed, and a "collect now" from the app on the next check ([Running collectors](running.md); [the rules](rules/collectors.md#when-the-collect-runs)). `OOMPolicy=continue`, here and in the two units below: when the kernel kills a step for lack of memory, the script goes on to what it does after a failed step (in the collect: the backup after a killed collect, then the alert that names the failed step; in an update: going back to the version before, then the alert; a killed daytime read is not told, it only shows as a failed unit). By default systemd stops the whole unit, and nothing is sent after the run: a missing collect or backup is then told only by the morning check, after the wait in [the alert rules](rules/alerts.md#what-is-sent). It does not help when the script itself is killed. A unit installed before 2026-12-25 lacks the line: add it under `[Service]` in each of the three you have, then `sudo systemctl daemon-reload`; `systemctl show -p OOMPolicy <unit>` must print `OOMPolicy=continue`. Before the first check, if the old machine already
 collected today: `date +%F > ~/.local/state/tora/last-success-date`.
 
 Enable them: `sudo systemctl daemon-reload && sudo systemctl enable --now tora-app tora-collect.timer`.
@@ -86,6 +86,7 @@ Environment=PATH=/home/<user>/.local/share/tora/node/bin:/usr/bin:/bin
 Environment=COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 ExecStart=/home/<user>/code/tora-v2/scripts/market-jobs-cron.sh
 TimeoutStartSec=90min
+OOMPolicy=continue
 
 # /etc/systemd/system/tora-market-jobs.timer
 [Unit]
@@ -256,7 +257,7 @@ echo "$USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart tora-app" > /tmp/tor
 sudo visudo -cf /tmp/tora-update && sudo install -m 440 -o root -g root /tmp/tora-update /etc/sudoers.d/tora-update
 ```
 
-`tora-update.service` (`Type=oneshot`, `User=<user>`, the same `PATH` as the collect,
+`tora-update.service` (`Type=oneshot`, `OOMPolicy=continue`, `User=<user>`, the same `PATH` as the collect,
 `ExecStart=/home/<user>/code/tora-v2/ops/update-server.sh --auto`) and `tora-update.timer`
 (`OnCalendar=*:0/5`, `[Install]` `WantedBy=timers.target`): `sudo systemctl daemon-reload && sudo systemctl enable --now tora-update.timer`. By hand, any time:
 `ssh -t <server> code/tora-v2/ops/update-server.sh`.
