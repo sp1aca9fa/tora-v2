@@ -486,7 +486,7 @@ function addSubmodule(repo, path, files, { name = 'plugins', embedded = false } 
   };
   const save = () => {
     sub(['commit', '--quiet', '--allow-empty', '-m', 'Sub change']);
-    repo.git(['add', '--', path]);
+    repo.git(['add', '--force', '--', path]);
   };
   for (const file of files) put(file);
   save();
